@@ -13,8 +13,8 @@ from legged_training.contracts import (
 class ContractsTest(unittest.TestCase):
     def test_contract(self):
         self.assertEqual(ACTION_DIM, 12)
-        self.assertEqual(OBSERVATION_DIM, 49)
-        self.assertEqual(sum(x["size"] for x in observation_contract()["fields"]), 49)
+        self.assertEqual(OBSERVATION_DIM, 52)
+        self.assertEqual(sum(x["size"] for x in observation_contract()["fields"]), 52)
 
     def test_joint_names(self):
         with tempfile.TemporaryDirectory() as temp:
