@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from .contracts import ACTION_DIM, OBSERVATION_DIM, observation_contract
-from .runner import select_checkpoint
+from .checkpoint import select_checkpoint
 
 
 def export_onnx(run: Path, checkpoint_name: str = "latest") -> Path:
