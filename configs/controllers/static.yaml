@@ -1,0 +1,38 @@
+# Native legged-runtime-cpp YAML. Do not implement equivalent logic in Python.
+scheduler:
+  estimator_hz: 200
+  locomotion_hz: 50
+  controller_hz: 200
+  residual_hz: 50
+controller:
+  mode: hybrid_pd
+  kp: 20.0
+  kd: 1.0
+locomotion:
+  control_mode: static
+  base_height: 0.35
+  ground_z_O: 0.028
+  contact_feedback: false
+  pause_when_idle: true
+  base_controller:
+    lookahead_s: 0.12
+    velocity_gain: 0.0
+    yaw_gain: 0.0
+  phase_offsets:
+    front_left: 0.0
+    front_right: 0.5
+    rear_left: 0.5
+    rear_right: 0.0
+  period: 0.6
+  duty: 0.75
+  swing_height: 0.06
+  stance_controller:
+    mass_kg: 7.08
+safety:
+  allow_residual: true
+  max_state_age_s: 0.05
+  max_reference_age_s: 0.05
+  nominal_timeout_s: 0.15
+  residual_max_q: 0.1
+  residual_max_dq: 0.0
+  residual_max_tau: 0.0

@@ -1,0 +1,11 @@
+name: illustrative
+description_repo: legged-robot-description-cpp
+urdf: robots/quadruped/robot.urdf
+semantics: robots/quadruped/config.yaml
+base_height_m: 0.378
+foot_body_names: [FL_foot, FR_foot, RL_foot, RR_foot]
+initial_joint_angles:
+  hip: 0.0
+  thigh: 0.5
+  calf: -1.0
+effort_limit_nm: 30.0

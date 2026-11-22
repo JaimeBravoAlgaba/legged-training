@@ -1,0 +1,117 @@
+"""Configuration loading and source-tree resolution: safe without Isaac Sim."""
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+TOP_LEVEL = {"experiment", "robot", "controller", "policy", "simulation", "scenario", "observations", "rewards", "termination", "agent"}
+SCENARIOS = {"flat_ground"}
+
+
+class SettingsError(ValueError):
+    pass
+
+
+def load_yaml(path: str | Path) -> dict:
+    path = Path(path).expanduser()
+    with path.open(encoding="utf-8") as handle:
+        data = yaml.safe_load(handle)
+    if not isinstance(data, dict):
+        raise SettingsError(f"{path}: expected YAML mapping")
+    return data
+
+
+def resolve_config(group: str, value: str, root: Path = ROOT) -> Path:
+    candidate = Path(value).expanduser()
+    if candidate.is_file():
+        return candidate.resolve()
+    filename = candidate if candidate.suffix == ".yaml" else Path(f"{candidate}.yaml")
+    path = root / "configs" / group / filename
+    if not path.is_file():
+        raise SettingsError(f"Missing {group} config: {path}")
+    return path.resolve()
+
+
+def load_experiment(name: str, root: Path = ROOT) -> dict:
+    source = resolve_config("experiments", name, root)
+    cfg = load_yaml(source)
+    unknown = set(cfg) - TOP_LEVEL
+    if unknown:
+        raise SettingsError(f"Unknown experiment sections: {sorted(unknown)}")
+    for section in ("experiment", "robot", "controller", "policy", "simulation", "scenario", "rewards", "termination", "agent"):
+        if not isinstance(cfg.get(section), dict):
+            raise SettingsError(f"Missing or invalid {section} section")
+    if cfg["controller"].get("mode") not in {"kinematic", "static", "mpc"}:
+        raise SettingsError("controller.mode must be kinematic, static or mpc")
+    if cfg["policy"].get("type") != "joint_position_residual":
+        raise SettingsError("Only joint_position_residual is implemented")
+    if cfg["agent"].get("algorithm") != "ppo":
+        raise SettingsError("Only PPO with RSL-RL is implemented")
+    if cfg["scenario"].get("name") not in SCENARIOS:
+        raise SettingsError("Only flat_ground scenario is implemented")
+    sim = cfg["simulation"]
+    n, physics, policy = int(sim["num_envs"]), float(sim["physics_hz"]), float(cfg["policy"]["frequency_hz"])
+    if n < 1 or physics <= 0 or policy <= 0 or abs(physics / policy - round(physics / policy)) > 1e-8:
+        raise SettingsError("num_envs must be positive; physics_hz / policy.frequency_hz must be an integer")
+    if float(cfg["policy"]["action_scale_rad"]) <= 0:
+        raise SettingsError("action_scale_rad must be positive")
+    if int(cfg["experiment"]["seed"]) < 0:
+        raise SettingsError("seed must be nonnegative")
+    robot = load_yaml(resolve_config("robots", cfg["robot"]["name"], root))
+    native = load_yaml(resolve_config("controllers", cfg["controller"]["config"], root))
+    if native.get("locomotion", {}).get("control_mode") != cfg["controller"]["mode"]:
+        raise SettingsError("experiment controller.mode does not match native runtime locomotion.control_mode")
+    if not native.get("safety", {}).get("allow_residual", False):
+        raise SettingsError("native runtime safety.allow_residual must be true")
+    if native.get("locomotion", {}).get("contact_feedback", True):
+        raise SettingsError("V1 requires contact_feedback: false for nominal planner")
+    scheduler = native.get("scheduler", {})
+    if abs(float(scheduler.get("controller_hz", -1)) - physics) > 1e-8:
+        raise SettingsError("runtime controller_hz must match simulation physics_hz")
+    if abs(float(scheduler.get("residual_hz", -1)) - policy) > 1e-8:
+        raise SettingsError("runtime residual_hz must match policy frequency_hz")
+    if cfg["controller"]["mode"] == "static" and float(native["locomotion"]["stance_controller"]["mass_kg"]) <= 0:
+        raise SettingsError("Static mode requires positive stance mass")
+    max_q = float(native["safety"].get("residual_max_q", 0))
+    if max_q <= 0 or float(cfg["policy"]["action_scale_rad"]) > max_q:
+        raise SettingsError("action scale must be <= runtime residual_max_q and both positive")
+    cfg["_paths"] = {
+        "experiment": str(source),
+        "robot": str(resolve_config("robots", cfg["robot"]["name"], root)),
+        "runtime": str(resolve_config("controllers", cfg["controller"]["config"], root)),
+        "agent": str(resolve_config("agents", cfg["agent"]["config"], root)),
+    }
+    cfg["_robot"] = robot
+    return cfg
+
+
+def source_root(explicit: str | None = None) -> Path:
+    candidates = [explicit, os.environ.get("LEGGED_SRC")]
+    candidates.extend(str(root / "legged_ws" / "src") for root in (ROOT.parent, ROOT.parent.parent))
+    candidates.extend(str(root / "src") for root in (ROOT.parent, ROOT.parent.parent))
+    for candidate in candidates:
+        if candidate:
+            p = Path(candidate).expanduser().resolve()
+            if (p / "legged-runtime-cpp").is_dir() and (p / "legged-robot-description-cpp").is_dir():
+                return p
+    raise SettingsError("Cannot find legged C++ sources. Set LEGGED_SRC=/path/to/legged_ws/src")
+
+
+def robot_paths(cfg: dict, src: Path) -> dict[str, Path]:
+    robot = cfg["_robot"]
+    repo = src / robot["description_repo"]
+    paths = {k: (repo / robot[k]).resolve() for k in ("urdf", "semantics")}
+    for key, value in paths.items():
+        if not value.is_file():
+            raise SettingsError(f"Missing robot {key}: {value}")
+    return paths
+
+
+def write_json(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")

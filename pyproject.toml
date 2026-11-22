@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "legged-training"
+version = "0.1.0"
+description = "Isaac Lab training and evaluation for legged C++ runtime"
+requires-python = ">=3.10,<3.14"
+dependencies = ["numpy>=1.24", "PyYAML>=6.0"]
+
+[project.optional-dependencies]
+test = ["pytest>=7", "ruff>=0.8"]
+
+[project.scripts]
+legged-train = "legged_training.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
