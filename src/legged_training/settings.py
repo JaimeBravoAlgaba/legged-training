@@ -62,6 +62,12 @@ def load_experiment(name: str, root: Path = ROOT) -> dict:
         raise SettingsError("action_scale_rad must be positive")
     if int(cfg["experiment"]["seed"]) < 0:
         raise SettingsError("seed must be nonnegative")
+    # Scenario files are independent of the experiment. Inline keys override defaults.
+    scenario = load_yaml(resolve_config("scenarios", cfg["scenario"]["name"], root))
+    if scenario.get("name") != cfg["scenario"]["name"]:
+        raise SettingsError("Scenario YAML name mismatch")
+    scenario.update(cfg["scenario"])
+    cfg["scenario"] = scenario
     robot = load_yaml(resolve_config("robots", cfg["robot"]["name"], root))
     native = load_yaml(resolve_config("controllers", cfg["controller"]["config"], root))
     if native.get("locomotion", {}).get("control_mode") != cfg["controller"]["mode"]:
@@ -85,6 +91,7 @@ def load_experiment(name: str, root: Path = ROOT) -> dict:
         "robot": str(resolve_config("robots", cfg["robot"]["name"], root)),
         "runtime": str(resolve_config("controllers", cfg["controller"]["config"], root)),
         "agent": str(resolve_config("agents", cfg["agent"]["config"], root)),
+        "scenario": str(resolve_config("scenarios", cfg["scenario"]["name"], root)),
     }
     cfg["_robot"] = robot
     return cfg
