@@ -75,14 +75,19 @@ def doctor():
 
 def _load_from_run(folder: Path) -> dict:
     from .settings import load_yaml
+    folder = Path(folder).expanduser().resolve()
     path = folder / "experiment.json"
     if not path.is_file():
         raise SettingsError(f"Missing run snapshot: {path}")
-    old = json.loads(path.read_text(encoding="utf-8"))
-    name = old["experiment"]["name"]
-    cfg = load_experiment(name)
-    if {k: v for k, v in cfg.items() if not k.startswith("_")} != old:
-        raise SettingsError("Experiment configuration changed since checkpoint; restore its exact config before resuming")
+    cfg = json.loads(path.read_text(encoding="utf-8"))
+    cfg["_paths"] = {name: str(folder / "configs" / (name + ".yaml"))
+                     for name in ("experiment", "robot", "runtime", "agent", "scenario")}
+    for name, pathname in cfg["_paths"].items():
+        if not Path(pathname).is_file():
+            raise SettingsError(f"Missing immutable run config: {pathname}")
+    cfg["_robot"] = load_yaml(cfg["_paths"]["robot"])
+    if load_yaml(cfg["_paths"]["runtime"])["locomotion"]["control_mode"] != cfg["controller"]["mode"]:
+        raise SettingsError("Run configuration/controller mode mismatch")
     return cfg
 
 
