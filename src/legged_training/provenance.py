@@ -34,9 +34,6 @@ def initialize_run(cfg: dict, src: Path) -> Path:
     snapshots.mkdir()
     for name, path in cfg["_paths"].items():
         (snapshots / (name + ".yaml")).write_bytes(Path(path).read_bytes())
-    for project in ("legged-runtime-cpp", "legged-robot-description-cpp",
-                    "legged-locomotion-cpp", "legged-joint-controller-cpp"):
-        pass
     hashes = {"legged-training": git_head(ROOT)}
     for project in ("legged-runtime-cpp", "legged-robot-description-cpp",
                     "legged-locomotion-cpp", "legged-joint-controller-cpp"):
