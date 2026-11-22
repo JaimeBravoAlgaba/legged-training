@@ -1,0 +1,213 @@
+"""DirectRLEnv: real C++ Static controller plus residual joint offsets.
+
+Targeted at Isaac Lab 2.3.x. Uses simulator states as inputs to the C++ batch
+boundary; observations to actor are restricted to realistic robot signals.
+"""
+from __future__ import annotations
+
+import math
+from collections.abc import Sequence
+
+import torch
+
+import isaaclab.sim as sim_utils
+from isaaclab.actuators import IdealPDActuatorCfg
+from isaaclab.assets import Articulation, ArticulationCfg
+from isaaclab.envs import DirectRLEnv, DirectRLEnvCfg
+from isaaclab.scene import InteractiveSceneCfg
+from isaaclab.sensors import ContactSensor, ContactSensorCfg
+from isaaclab.sim import SimulationCfg
+from isaaclab.sim.spawners.from_files import GroundPlaneCfg, spawn_ground_plane
+from isaaclab.utils import configclass
+from isaaclab.utils.math import euler_xyz_from_quat, quat_rotate_inverse
+
+from legged_training.contracts import ACTION_DIM, OBSERVATION_DIM, canonical_joint_names, reorder_indices
+from legged_training.cpp_adapter import CppBatchAdapter
+
+
+@configclass
+class StaticResidualEnvCfg(DirectRLEnvCfg):
+    decimation = 4
+    episode_length_s = 15.0
+    action_space = ACTION_DIM
+    observation_space = OBSERVATION_DIM
+    state_space = 0
+    sim: SimulationCfg = SimulationCfg(dt=1.0 / 200, render_interval=decimation)
+    scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=32, env_spacing=3.0, replicate_physics=True)
+    robot_cfg: ArticulationCfg = ArticulationCfg(
+        prim_path="{ENV_REGEX_NS}/Robot",
+        spawn=sim_utils.UsdFileCfg(usd_path="/tmp/legged-training-asset-required.usd"),
+        init_state=ArticulationCfg.InitialStateCfg(
+            pos=(0.0, 0.0, 0.378),
+            joint_pos={".*_hip_joint": 0.0, ".*_thigh_joint": 0.5, ".*_calf_joint": -1.0},
+        ),
+        actuators={"efforts": IdealPDActuatorCfg(
+            joint_names_expr=[".*"], effort_limit=30.0, stiffness=0.0, damping=0.0,
+        )},
+    )
+    contact_sensor_cfg: ContactSensorCfg = ContactSensorCfg(
+        prim_path="{ENV_REGEX_NS}/Robot/.*", update_period=0.0, history_length=1,
+    )
+    # Dynamically set from validated legged-training YAML before construction.
+    experiment: dict = {}
+    urdf_path: str = ""
+    semantics_path: str = ""
+    runtime_yaml: str = ""
+    foot_body_names: tuple[str, ...] = ("FL_foot", "FR_foot", "RL_foot", "RR_foot")
+    action_scale_rad: float = 0.10
+    effort_limit_nm: float = 30.0
+    base_height_m: float = 0.378
+
+
+class StaticResidualEnv(DirectRLEnv):
+    cfg: StaticResidualEnvCfg
+
+    def __init__(self, cfg: StaticResidualEnvCfg, render_mode=None, **kwargs):
+        super().__init__(cfg, render_mode, **kwargs)
+        expected = canonical_joint_names(cfg.urdf_path)
+        if len(expected) != ACTION_DIM or len(self.robot.joint_names) != ACTION_DIM:
+            raise ValueError(f"Expected 12 movable joints, URDF={len(expected)} Isaac={len(self.robot.joint_names)}")
+        self._joint_ids = list(reorder_indices(self.robot.joint_names, expected))
+        self._foot_ids = list(reorder_indices(self.robot.body_names, cfg.foot_body_names))
+        # Sensor may expose bodies in a different order to articulation.
+        self._sensor_foot_ids = list(reorder_indices(self.feet_sensor.body_names, cfg.foot_body_names))
+        self._canonical_names = expected
+        self._default_q = self.robot.data.default_joint_pos[:, self._joint_ids]
+        self._actions = torch.zeros((self.num_envs, ACTION_DIM), device=self.device)
+        self._previous_actions = torch.zeros_like(self._actions)
+        self._action_change = torch.zeros_like(self._actions)
+        self._commands = torch.zeros((self.num_envs, 3), device=self.device)
+        self._pending_resets: list[int] = []
+        self._last_failure = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self.adapter = CppBatchAdapter(cfg.urdf_path, cfg.semantics_path, cfg.runtime_yaml,
+                                       self.num_envs, ACTION_DIM, self.device, cfg.effort_limit_nm)
+
+    def _setup_scene(self):
+        self.robot = Articulation(self.cfg.robot_cfg)
+        spawn_ground_plane(prim_path="/World/ground", cfg=GroundPlaneCfg())
+        self.scene.clone_environments(copy_from_source=False)
+        if self.device == "cpu":
+            self.scene.filter_collisions(global_prim_paths=[])
+        self.scene.articulations["robot"] = self.robot
+        self.feet_sensor = ContactSensor(self.cfg.contact_sensor_cfg)
+        self.scene.sensors["feet"] = self.feet_sensor
+        light = sim_utils.DomeLightCfg(intensity=2000.0, color=(0.75, 0.75, 0.75))
+        light.func("/World/Light", light)
+
+    def _sample_commands(self, env_ids):
+        if len(env_ids) == 0:
+            return
+        scenario = self.cfg.experiment["scenario"]
+        for i, axis in enumerate(("vx_range", "vy_range", "wz_range")):
+            low, high = map(float, scenario[axis])
+            self._commands[env_ids, i] = low + (high - low) * torch.rand(len(env_ids), device=self.device)
+
+    def _pre_physics_step(self, actions: torch.Tensor):
+        self._actions = torch.clamp(actions, -1.0, 1.0).clone()
+        self._action_change = self._actions - self._previous_actions
+        self._previous_actions = self._actions.clone()
+        interval = max(1, round(float(self.cfg.experiment["scenario"]["resample_s"]) /
+                                 (self.cfg.decimation * self.cfg.sim.dt)))
+        if int(self.common_step_counter) % interval == 0:
+            self._sample_commands(torch.arange(self.num_envs, device=self.device))
+
+    def _state_tensors(self):
+        data = self.robot.data
+        q = data.joint_pos[:, self._joint_ids]
+        dq = data.joint_vel[:, self._joint_ids]
+        root_quat = data.root_quat_w
+        roll, pitch, yaw = euler_xyz_from_quat(root_quat)
+        rpy = torch.stack((roll, pitch, yaw), dim=1)
+        base_pos = data.root_pos_w
+        base_vel = data.root_lin_vel_w
+        base_ang_vel = data.root_ang_vel_w
+        feet = data.body_pos_w[:, self._foot_ids, :]
+        forces = self.feet_sensor.data.net_forces_w[:, self._sensor_foot_ids, :]
+        threshold = float(self.cfg.experiment["scenario"]["contact_force_threshold_n"])
+        contacts = (torch.linalg.vector_norm(forces, dim=-1) > threshold).float()
+        cmd = torch.cat((
+            self._commands,
+            torch.zeros((self.num_envs, 2), device=self.device),
+            torch.full((self.num_envs, 1), float(self.cfg.base_height_m - 0.028), device=self.device),
+        ), dim=1)
+        return q, dq, base_pos, rpy, base_vel, base_ang_vel, feet, contacts, cmd
+
+    def _apply_action(self):
+        q, dq, pos, rpy, vel, ang, feet, contacts, cmd = self._state_tensors()
+        resets = self._pending_resets
+        self._pending_resets = []
+        if resets:
+            self.adapter.reset(resets)
+        torque, failed = self.adapter.step(
+            time_s=float(self.sim.current_time),
+            q=q, dq=dq, base_pos=pos, base_rpy=rpy, base_vel=vel,
+            base_ang_vel=ang, feet=feet, contacts=contacts, cmd_vel=cmd,
+            residual_q=self._actions * float(self.cfg.action_scale_rad),
+            reset_indices=resets,
+        )
+        self._last_failure |= failed
+        # No implicit PD: effort target is the full HybridPD computation.
+        self.robot.set_joint_effort_target(torque, joint_ids=self._joint_ids)
+
+    def _get_observations(self) -> dict:
+        data = self.robot.data
+        quat = data.root_quat_w
+        base_v_b = quat_rotate_inverse(quat, data.root_lin_vel_w)
+        base_w_b = quat_rotate_inverse(quat, data.root_ang_vel_w)
+        gravity_b = data.projected_gravity_b
+        q, dq, _, _, _, _, _, contacts, _ = self._state_tensors()
+        obs = torch.cat((
+            base_v_b, base_w_b, gravity_b, self._commands,
+            q - self._default_q, dq, contacts, self._previous_actions,
+        ), dim=-1)
+        if obs.shape[1] != OBSERVATION_DIM:
+            raise RuntimeError(f"Actor observations {obs.shape[1]} != {OBSERVATION_DIM}")
+        return {"policy": obs}
+
+    def _get_rewards(self) -> torch.Tensor:
+        d = self.robot.data
+        vel_b = quat_rotate_inverse(d.root_quat_w, d.root_lin_vel_w)
+        ang_b = quat_rotate_inverse(d.root_quat_w, d.root_ang_vel_w)
+        w = self.cfg.experiment["rewards"]
+        tracking_xy = torch.exp(-torch.sum(torch.square(self._commands[:, :2] - vel_b[:, :2]), dim=1) / 0.25)
+        tracking_yaw = torch.exp(-torch.square(self._commands[:, 2] - ang_b[:, 2]) / 0.25)
+        upright = torch.clamp(-d.projected_gravity_b[:, 2], -1.0, 1.0)
+        z = d.root_pos_w[:, 2] - self.scene.env_origins[:, 2]
+        height = torch.exp(-torch.square(z - self.cfg.base_height_m) / 0.04)
+        score = (float(w["velocity_tracking"]) * tracking_xy
+                 + float(w["yaw_tracking"]) * tracking_yaw
+                 + float(w["upright"]) * upright
+                 + float(w["height_tracking"]) * height
+                 + float(w["residual_penalty"]) * torch.sum(self._actions**2, dim=1)
+                 + float(w["residual_rate_penalty"]) * torch.sum(self._action_change**2, dim=1))
+        # Integrate over the control time to keep reward scale episode-length independent.
+        return score * (self.cfg.decimation * self.cfg.sim.dt)
+
+    def _get_dones(self):
+        pos = self.robot.data.root_pos_w
+        tilt = torch.acos(torch.clamp(-self.robot.data.projected_gravity_b[:, 2], -1.0, 1.0))
+        limits = self.cfg.experiment["termination"]
+        too_low = pos[:, 2] - self.scene.env_origins[:, 2] < float(limits["min_height_m"])
+        too_tilted = tilt > float(limits["max_tilt_rad"])
+        invalid = self._last_failure
+        time_out = self.episode_length_buf >= self.max_episode_length - 1
+        return too_low | too_tilted | invalid, time_out
+
+    def _reset_idx(self, env_ids: Sequence[int] | None):
+        if env_ids is None:
+            env_ids = self.robot._ALL_INDICES
+        super()._reset_idx(env_ids)
+        q = self.robot.data.default_joint_pos[env_ids].clone()
+        dq = self.robot.data.default_joint_vel[env_ids].clone()
+        root = self.robot.data.default_root_state[env_ids].clone()
+        root[:, :3] += self.scene.env_origins[env_ids]
+        self.robot.write_root_pose_to_sim(root[:, :7], env_ids)
+        self.robot.write_root_velocity_to_sim(root[:, 7:], env_ids)
+        self.robot.write_joint_state_to_sim(q, dq, None, env_ids)
+        if hasattr(self, "_pending_resets"):
+            ids = env_ids.tolist() if hasattr(env_ids, "tolist") else list(env_ids)
+            self._pending_resets.extend(int(x) for x in ids)
+            self._previous_actions[env_ids] = 0
+            self._action_change[env_ids] = 0
+            self._last_failure[env_ids] = False
+            self._sample_commands(env_ids)
