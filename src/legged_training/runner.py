@@ -15,22 +15,9 @@ from .assets import prepare_asset
 from .contracts import OBSERVATION_DIM, ACTION_DIM, canonical_joint_names, observation_contract
 from .envs.static_residual_env import StaticResidualEnvCfg
 from .provenance import initialize_run
+from .checkpoint import select_checkpoint
 from .settings import load_yaml, robot_paths, write_json
 from .tasks import register_tasks
-
-
-def select_checkpoint(run: Path, filename: str) -> Path:
-    if filename != "latest":
-        candidate = Path(filename).expanduser()
-        if not candidate.is_file():
-            candidate = run / filename
-        if not candidate.is_file():
-            raise FileNotFoundError(f"No checkpoint: {candidate}")
-        return candidate
-    candidates = sorted(run.glob("model_*.pt"), key=lambda p: p.stat().st_mtime)
-    if not candidates:
-        raise FileNotFoundError(f"No model_*.pt in {run}; train first")
-    return candidates[-1]
 
 
 def make_environment(cfg: dict, src: Path):
@@ -80,9 +67,11 @@ def execute(args, cfg: dict, src: Path):
     torch.manual_seed(train_cfg["seed"])
     torch.cuda.manual_seed_all(train_cfg["seed"])
     device = str(cfg["simulation"].get("device", "cuda:0"))
-    runner = OnPolicyRunner(wrapped, train_cfg, log_dir=str(run), device=device)
+    baseline = args.command in ("evaluate", "play") and bool(args.nominal_only)
+    runner = None if baseline else OnPolicyRunner(wrapped, train_cfg, log_dir=str(run), device=device)
+    checkpoint = None
     try:
-        if args.command in ("resume", "evaluate", "play"):
+        if args.command in ("resume", "evaluate", "play") and not baseline:
             checkpoint = select_checkpoint(run, args.checkpoint)
             runner.load(str(checkpoint))
             print(f"Loaded checkpoint: {checkpoint}")
@@ -97,7 +86,7 @@ def execute(args, cfg: dict, src: Path):
             if nominal and args.command == "evaluate":
                 # Evaluation can compare Static baseline with a saved policy.
                 pass
-            policy = runner.get_inference_policy(device=wrapped.device)
+            policy = None if baseline else runner.get_inference_policy(device=wrapped.device)
             observations, _ = wrapped.get_observations()
             finished = 0
             reward_sum = 0.0
@@ -120,7 +109,7 @@ def execute(args, cfg: dict, src: Path):
                         print(f"evaluation step={steps} finished={finished} mean_step_reward={reward_sum/steps:.3f}")
             result = {"episodes_finished": finished, "terminated": fallen,
                       "steps": steps, "mean_step_reward": reward_sum / max(steps, 1),
-                      "nominal_only": nominal, "checkpoint": str(checkpoint)}
+                      "nominal_only": nominal, "checkpoint": None if checkpoint is None else str(checkpoint)}
             if args.command == "evaluate":
                 suffix = "nominal" if nominal else "policy"
                 write_json(run / f"evaluation_{suffix}.json", result)
