@@ -12,6 +12,8 @@ dependencies = ["numpy>=1.24", "PyYAML>=6.0"]
 [project.optional-dependencies]
 test = ["pytest>=7", "ruff>=0.8"]
 
+export = ["onnx>=1.14", "onnxruntime>=1.17"]
+
 [project.scripts]
 legged-train = "legged_training.cli:main"
 
