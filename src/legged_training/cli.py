@@ -1,0 +1,130 @@
+"""User-facing executable. Isaac Sim is started only for simulator commands."""
+from __future__ import annotations
+
+import argparse
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+from .settings import ROOT, SettingsError, load_experiment, robot_paths, source_root
+
+
+def parser():
+    p = argparse.ArgumentParser(prog="legged-train", description="Train/evaluate policies over legged C++ runtime")
+    sub = p.add_subparsers(dest="command", required=True)
+    sub.add_parser("list", help="list available experiments")
+    sub.add_parser("doctor", help="validate local packages and C++ sources")
+    for name in ("assets", "train", "resume", "evaluate", "play", "export"):
+        s = sub.add_parser(name)
+        if name == "assets":
+            s.add_argument("--experiment", default="static_residual_flat")
+            s.add_argument("--force", action="store_true")
+        elif name == "train":
+            s.add_argument("--experiment", default="static_residual_flat")
+            s.add_argument("--num-envs", type=int)
+            s.add_argument("--max-iterations", type=int)
+        else:
+            s.add_argument("--run", required=True, type=Path)
+            if name in ("evaluate", "play"):
+                s.add_argument("--episodes", type=int, default=5)
+                s.add_argument("--nominal-only", action="store_true")
+                s.add_argument("--checkpoint", default="latest")
+            elif name == "resume":
+                s.add_argument("--checkpoint", default="latest")
+                s.add_argument("--max-iterations", type=int)
+            else:
+                s.add_argument("--checkpoint", default="latest")
+                s.add_argument("--format", choices=["onnx"], default="onnx")
+        if name != "export":
+            s.add_argument("--legged-src", type=str, default=None)
+        if name in ("train", "resume", "evaluate", "play"):
+            s.add_argument("--headless", action="store_true", help="override experiment UI and run without window")
+    return p
+
+
+def doctor():
+    import importlib.metadata as meta
+    failures = []
+    for name in ("numpy", "PyYAML", "isaaclab", "rsl-rl-lib", "torch", "legged-training"):
+        try:
+            version = meta.version(name)
+            print(f"OK  {name}: {version}")
+        except meta.PackageNotFoundError:
+            failures.append(name)
+            print(f"NO  {name}: not installed")
+    if importlib.util.find_spec("legged_runtime") is None:
+        failures.append("legged_runtime")
+        print("NO  legged_runtime: pybind11 module unavailable in this Python env")
+    else:
+        print("OK  legged_runtime: importable module found (runtime smoke test still required)")
+    try:
+        cfg = load_experiment("static_residual_flat")
+        src = source_root()
+        robot_paths(cfg, src)
+        print(f"OK  C++ source root: {src}")
+    except (SettingsError, OSError, ValueError) as exc:
+        print(f"NO  local C++ sources or YAML: {exc}")
+        failures.append("sources/config")
+    if failures:
+        print("Missing checks:", ", ".join(failures))
+        return 1
+    print("Offline checks passed. Run an Isaac Lab smoke test before training.")
+    return 0
+
+
+def _load_from_run(folder: Path) -> dict:
+    from .settings import load_yaml
+    path = folder / "experiment.json"
+    if not path.is_file():
+        raise SettingsError(f"Missing run snapshot: {path}")
+    old = json.loads(path.read_text(encoding="utf-8"))
+    name = old["experiment"]["name"]
+    cfg = load_experiment(name)
+    if {k: v for k, v in cfg.items() if not k.startswith("_")} != old:
+        raise SettingsError("Experiment configuration changed since checkpoint; restore its exact config before resuming")
+    return cfg
+
+
+def main(argv=None):
+    args = parser().parse_args(argv)
+    if args.command == "list":
+        for path in sorted((ROOT / "configs" / "experiments").glob("*.yaml")):
+            print(path.stem)
+        return 0
+    if args.command == "doctor":
+        return doctor()
+    try:
+        if args.command == "export":
+            from .export import export_onnx
+            export_onnx(args.run, args.checkpoint)
+            return 0
+        cfg = load_experiment(args.experiment) if args.command in ("assets", "train") else _load_from_run(args.run)
+        src = source_root(args.legged_src)
+        robot_paths(cfg, src)
+        if args.command == "train":
+            if args.num_envs:
+                cfg["simulation"]["num_envs"] = args.num_envs
+            if args.max_iterations:
+                cfg["agent"]["max_iterations"] = args.max_iterations
+        from isaaclab.app import AppLauncher
+        launcher = AppLauncher({"headless": args.command != "play" and (
+            getattr(args, "headless", False) or cfg["simulation"]["headless"])})
+        app = launcher.app
+        try:
+            if args.command == "assets":
+                from .assets import prepare_asset
+                print(prepare_asset(cfg, src, force=args.force))
+            else:
+                from .runner import execute
+                execute(args, cfg, src)
+        finally:
+            app.close()
+        return 0
+    except (SettingsError, OSError, ValueError, RuntimeError, ImportError) as exc:
+        print(f"legged-train: {exc}", file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
