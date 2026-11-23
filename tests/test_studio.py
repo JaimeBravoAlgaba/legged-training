@@ -39,7 +39,7 @@ class ConfigStoreTest(unittest.TestCase):
 
     def test_invalid_yaml_cannot_clobber_saved_data(self):
         with self.assertRaises(ConfigError):
-            self.store.write("controllers", "test_static", "bad:\n  - invalid:\n")
+            self.store.write("controllers", "test_static", "bad:\n  - [\n")
         self.assertIn("kp: 20", self.store.read("controllers", "test_static"))
 
     def test_path_escape_rejected(self):
