@@ -16,6 +16,9 @@ def parser():
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="list available experiments")
     sub.add_parser("doctor", help="validate local packages and C++ sources")
+    studio = sub.add_parser("ui", help="Launch NiceGUI Studio (does not start Isaac Sim)")
+    studio.add_argument("--host", default="127.0.0.1")
+    studio.add_argument("--port", type=int, default=8080)
     for name in ("assets", "smoke", "train", "finetune", "resume", "evaluate", "play", "export"):
         s = sub.add_parser(name)
         if name in ("assets", "smoke", "train", "finetune", "play"):
@@ -142,6 +145,9 @@ def main(argv=None):
         return 0
     if args.command == "doctor":
         return doctor()
+    if args.command == "ui":
+        from legged_training.studio.main import main as studio_main
+        return studio_main(["--host", args.host, "--port", str(args.port)])
     try:
         if args.command == "export":
             from .export import export_onnx
