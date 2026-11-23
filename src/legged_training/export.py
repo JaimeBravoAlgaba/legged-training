@@ -23,8 +23,18 @@ def export_onnx(run: Path, checkpoint_name: str = "latest") -> Path:
     a = load_yaml(agent)
     if a.get("empirical_normalization"):
         raise NotImplementedError("Export of actor with empirical normalization is not yet supported")
+    import importlib.metadata
+    version = importlib.metadata.version("rsl-rl-lib")
+    if int(version.split(".")[0]) != 3:
+        raise RuntimeError(f"ONNX export requires RSL-RL 3.x, got {version}")
     policy_params = {k: v for k, v in a["policy"].items() if k != "class_name"}
-    model = ActorCritic(OBSERVATION_DIM, OBSERVATION_DIM, ACTION_DIM, **policy_params).eval()
+    if policy_params.get("actor_obs_normalization", False):
+        raise NotImplementedError("Actor normalization export requires explicit normalizer integration")
+    # RSL-RL 3.x constructs ActorCritic from an observation dictionary,
+    # observation-group mapping and action count (not v2's integer dimensions).
+    template = {"policy": torch.zeros((1, OBSERVATION_DIM), dtype=torch.float32)}
+    obs_groups = a.get("obs_groups", {"policy": ["policy"], "critic": ["policy"]})
+    model = ActorCritic(template, obs_groups, ACTION_DIM, **policy_params).eval()
     saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
     if "model_state_dict" not in saved:
         raise ValueError("Unknown RSL-RL checkpoint layout: no model_state_dict")
@@ -36,7 +46,9 @@ def export_onnx(run: Path, checkpoint_name: str = "latest") -> Path:
             self.actor = actor
 
         def forward(self, obs):
-            return self.actor.act_inference(obs)
+            # Direct actor MLP consumes the flattened policy group (one 52-vector).
+            # This avoids embedding TensorDict operations into the ONNX graph.
+            return self.actor.actor(obs)
 
     wrapper = Inference(model).eval()
     sample = torch.randn(4, OBSERVATION_DIM)
