@@ -346,6 +346,130 @@ RSL-RL 3.0.1):
 - SSH with no desktop is supported: `smoke`, `train` and `evaluate`
   use headless Kit; graphical `play` is not required.
 
+## Legged Training Studio (NiceGUI, first implementation)
+
+Studio is an optional browser-based control panel for Isaac Lab experiments,
+inspired visually by LM Studio. **It runs in a separate, light Python virtual
+environment and does not import Isaac Sim**. The existing `legged-train` CLI
+and robot C++ libraries remain the execution backend.
+
+### One-time installation on Imperial
+
+```bash
+cd ~/isaac_ws/legged-training
+git pull --ff-only
+
+# This does not modify CUDA, drivers, Conda or your installed Isaac Lab.
+bash scripts/studio/bootstrap.sh
+
+# Starts a browser application on localhost:8080.
+bash scripts/studio/start.sh
+```
+
+Open **http://127.0.0.1:8080** on Imperial. You can alternatively start
+the UI with `./.venv-studio/bin/legged-train ui` or
+`./.venv-studio/bin/legged-studio` after installing the Studio extra.
+
+Access from your laptop through SSH, without publicly exposing the UI:
+
+```bash
+ssh -L 8080:127.0.0.1:8080 jaime@imperial
+```
+
+Then open `http://127.0.0.1:8080` on the laptop.
+
+### What is already functional
+
+- **Dashboard:** quick navigation and latest Studio jobs.
+- **Installation:** choose the Isaac Lab Python interpreter, read actual
+  import/source diagnosis and launch approved maintenance scripts.
+  Scripts do not use sudo or upgrade NVIDIA drivers.
+- **Robots:** inspect configured robots and duplicate a registration; model
+  import and full kinematic/dynamic compatibility still require validation.
+- **Configurations, Controllers, Environments:** secure YAML catalog; CodeMirror
+  editing; structured fields; syntax validation, duplicate, save and delete.
+  Use the **Git** page after saving to commit exactly the changes you select.
+- **Experiments:** choose experiment template, robot, native controller YAML,
+  scenario and PPO agent independently. Edit gait, PD, frequencies, parallel
+  environments, command limits and iterations. Validate or launch. Each launch
+  freezes effective YAML copies inside `outputs/studio_specs/`, without
+  modifying source configurations.
+- **Runs:** supervised process launch, recent job history, log tail and
+  confirmation-based process termination. Child processes survive browser
+  closure; execution metadata persists in `.studio/jobs.sqlite3`.
+- **Git:** operate on each repository independently. Inspect diffs, stage or
+  unstage specific changed files, commit only staged files, push, or fast-forward
+  pull (pull requires a clean working tree). No force-push/reset-hard.
+- **Terminal API:** `legged-studio-cli environment`,
+  `legged-studio-cli jobs`, `legged-studio-cli job <id>`,
+  `legged-studio-cli tail <id>`, `legged-studio-cli stop <id>`.
+
+### Standalone installation and maintenance scripts
+
+Use `bash scripts/studio/bootstrap.sh` to install the UI and
+`bash scripts/studio/start.sh` to run it. All install/maintenance scripts
+accept `--help` and expose restricted, repeatable terminal operations:
+
+```bash
+bash scripts/environment/verify.sh --json
+bash scripts/environment/rebuild_runtime.sh --dry-run
+bash scripts/environment/rebuild_runtime.sh
+bash scripts/environment/install.sh --dry-run
+```
+
+`install.sh` wraps the existing native installer and **requires Isaac Sim
+5.1 + Isaac Lab 2.3 to be present already in Conda**. This first version does
+not provision those large NVIDIA prerequisites or change GPU drivers from the
+browser. Install/rebuild actions require explicit confirmation and are logged
+as jobs. The UI is never allowed to accept arbitrary shell commands.
+
+### Live runs and safety
+
+Studio launches the existing Python CLI using the selected Isaac Lab Conda
+interpreter, without running Kit in the NiceGUI server. It will not start
+another heavy job while an active or starting GPU job is registered. Interactive
+`play` runs use nominal teleoperation; select WebRTC if you are connected
+remotely. The Isaac Sim viewport itself is **not embedded** in Studio.
+
+The current actor/adapter still expects **four feet and 12 revolute joints**.
+Only the illustrative quadruped has previously been tested interactively on
+Imperial; Soberano's source-derived URDF-to-USD integration must be checked
+with a physical smoke test before depending on its locomotion.
+
+The generated YAML snapshots, output logs and Studio state are ignored by Git;
+you can commit intentional changes to `configs/` and source files from the Git
+page. Source YAML files are never silently overwritten when launching a
+temporary experiment. Stage and commit actions remain distinct from Save.
+
+### Structure
+
+```text
+src/legged_training/studio/
+├── main.py               # NiceGUI entrypoint
+├── cli.py                # JSON terminal API
+├── config_store.py       # YAML catalog, safe paths, round-trip edit
+├── experiment_builder.py # immutable YAML job specifications
+├── environment.py        # installation and interpreter diagnosis
+├── git_service.py        # allowlisted Git operations
+├── jobs.py               # persistent jobs
+├── worker.py             # detached child process / exit status
+└── ui/                   # multipage LM Studio-inspired browser views
+scripts/studio/            # bootstrap and launch
+scripts/environment/       # install, verify, rebuild
+```
+
+### Known limitations and next validation
+
+CI runs offline tests and a NiceGUI HTTP route smoke; it cannot launch Isaac
+Sim/PhysX or verify actual GUI rendering on Imperial. Studio's first release
+does not support an embedded 3D viewer, multi-user authentication, arbitrary
+model topology, automatic OS/NVIDIA setup, or the full range of PPO/PhysX
+parameter forms yet. Until those are implemented, use the YAML advanced editor
+and the existing CLI for unsupported options. The Studio server binds to
+localhost by default; do not expose it directly to untrusted networks.
+
+---
+
 ## Multi-robot: Illustrative / Soberano (2026-11-23)
 
 The command-line interface supports selecting **robot, nominal C++ locomotion
