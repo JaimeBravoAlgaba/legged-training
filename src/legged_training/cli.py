@@ -37,6 +37,11 @@ def parser():
                 s.add_argument("--episodes", type=int, default=5)
                 s.add_argument("--nominal-only", action="store_true")
                 s.add_argument("--checkpoint", default="latest")
+                if name == "play":
+                    s.add_argument("--teleop", choices=("keyboard",), default=None,
+                                   help="Interactive keyboard control of vx/vy/wz in Isaac Sim.")
+                    s.add_argument("--realtime", action=argparse.BooleanOptionalAction, default=True,
+                                   help="Pace manual simulation toward wall-clock time (default: on).")
             elif name == "resume":
                 s.add_argument("--checkpoint", default="latest")
                 s.add_argument("--max-iterations", type=int)
@@ -144,6 +149,16 @@ def main(argv=None):
             if args.command in ("train", "finetune") and args.max_iterations:
                 cfg["agent"]["max_iterations"] = args.max_iterations
         from isaaclab.app import AppLauncher
+        # AppLauncher honors LIVESTREAM=2 for private-network WebRTC and
+        # automatically uses a headless Kit experience on the remote host.
+        livestream = int(os.environ.get("LIVESTREAM", "0"))
+        if args.command == "play" and args.teleop and livestream == 0 and (
+            args.headless or os.environ.get("HEADLESS") == "1"
+        ):
+            raise SettingsError(
+                "Keyboard teleop needs an Isaac Sim GUI or LIVESTREAM=2. "
+                "For SSH: LIVESTREAM=2 ENABLE_CAMERAS=1 legged-train play ..."
+            )
         launcher = AppLauncher({"headless": getattr(args, "headless", False) or (
             args.command != "play" and cfg["simulation"]["headless"])})
         app = launcher.app
@@ -155,7 +170,7 @@ def main(argv=None):
                 print(prepare_asset(cfg, src, force=args.force))
             else:
                 from .runner import execute
-                execute(args, cfg, src)
+                execute(args, cfg, src, app=app)
         except BaseException:
             # Kit shutdown can raise SystemExit(0), silently replacing an
             # earlier Python exception. Close Kit *inside* the handler,
