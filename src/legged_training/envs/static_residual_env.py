@@ -36,7 +36,10 @@ class StaticResidualEnvCfg(DirectRLEnvCfg):
     scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=32, env_spacing=3.0, replicate_physics=True)
     robot_cfg: ArticulationCfg = ArticulationCfg(
         prim_path="{ENV_REGEX_NS}/Robot",
-        spawn=sim_utils.UsdFileCfg(usd_path="/tmp/legged-training-asset-required.usd"),
+        spawn=sim_utils.UsdFileCfg(
+            usd_path="/tmp/legged-training-asset-required.usd",
+            activate_contact_sensors=True,
+        ),
         init_state=ArticulationCfg.InitialStateCfg(
             pos=(0.0, 0.0, 0.378),
             joint_pos={".*_hip_joint": 0.0, ".*_thigh_joint": 0.5, ".*_calf_joint": -1.0},
