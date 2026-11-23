@@ -41,6 +41,7 @@ def make_environment(cfg: dict, src: Path):
     env_cfg.foot_body_names = tuple(r["foot_body_names"])
     env_cfg.action_scale_rad = float(cfg["policy"]["action_scale_rad"])
     env_cfg.base_height_m = float(r["base_height_m"])
+    env_cfg.foot_radius_m = float(r["foot_radius_m"])
     env_cfg.effort_limit_nm = float(r["effort_limit_nm"])
     env_cfg.robot_cfg.spawn.usd_path = str(usd)
     env_cfg.robot_cfg.init_state.pos = (0.0, 0.0, env_cfg.base_height_m)
