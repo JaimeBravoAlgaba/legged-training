@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 
 import gymnasium as gym
@@ -59,7 +60,11 @@ def execute(args, cfg: dict, src: Path):
         run = Path(args.run).resolve()
     if args.command == "play":
         cfg["simulation"]["num_envs"] = 1
+    if os.environ.get("LEGGED_DEBUG_STARTUP") == "1":
+        print("[legged-training][startup] constructing Gym environment", flush=True)
     env = make_environment(cfg, src)
+    if os.environ.get("LEGGED_DEBUG_STARTUP") == "1":
+        print("[legged-training][startup] Gym environment initialized", flush=True)
     if args.command == "smoke":
         finished = 0
         failures = 0
