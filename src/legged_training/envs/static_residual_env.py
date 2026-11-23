@@ -57,6 +57,7 @@ class StaticResidualEnvCfg(DirectRLEnvCfg):
     action_scale_rad: float = 0.10
     effort_limit_nm: float = 30.0
     base_height_m: float = 0.378
+    foot_radius_m: float = 0.028
 
 
 class StaticResidualEnv(DirectRLEnv):
@@ -84,7 +85,11 @@ class StaticResidualEnv(DirectRLEnv):
 
     def _setup_scene(self):
         self.robot = Articulation(self.cfg.robot_cfg)
-        spawn_ground_plane(prim_path="/World/ground", cfg=GroundPlaneCfg())
+        friction = float(self.cfg.experiment["scenario"].get("friction", 0.8))
+        if not 0.0 < friction <= 5.0:
+            raise ValueError("scenario.friction must be in (0,5]")
+        spawn_ground_plane(prim_path="/World/ground", cfg=GroundPlaneCfg(
+            physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=friction, dynamic_friction=friction)))
         self.scene.clone_environments(copy_from_source=False)
         if self.device == "cpu":
             self.scene.filter_collisions(global_prim_paths=[])
@@ -128,7 +133,7 @@ class StaticResidualEnv(DirectRLEnv):
         cmd = torch.cat((
             self._commands,
             torch.zeros((self.num_envs, 2), device=self.device),
-            torch.full((self.num_envs, 1), float(self.cfg.base_height_m - 0.028), device=self.device),
+            torch.full((self.num_envs, 1), float(self.cfg.base_height_m - self.cfg.foot_radius_m), device=self.device),
         ), dim=1)
         return q, dq, base_pos, rpy, base_vel, base_ang_vel, feet, contacts, cmd
 
