@@ -1,5 +1,6 @@
 name: Python offline checks
 on:
+  workflow_dispatch:
   push:
   pull_request:
 jobs:
