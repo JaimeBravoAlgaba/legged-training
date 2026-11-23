@@ -44,7 +44,7 @@ class JobService:
         return sqlite3.connect(self.db, timeout=10)
 
     def _running_heavy(self) -> bool:
-        return any(self.status(item["id"])["status"] == "running" for item in self.list_all(limit=100))
+        return any(self.status(item["id"])["status"] in {"running", "starting"} for item in self.list_all(limit=100))
 
     def start(self, kind: str, *, experiment_path: Path | None = None,
               run_path: Path | None = None, name: str = "Experiment",
@@ -112,6 +112,52 @@ class JobService:
             conn.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (
                 job_id, kind, datetime.now(timezone.utc).isoformat(),
                 name[:200], "running", str(folder), json.dumps(argv), process.pid,
+            ))
+        return job_id
+
+
+    def start_maintenance(self, action: str) -> str:
+        """Run a fixed, reviewed shell action with durable logs and no sudo.
+
+        The UI never accepts a shell command or user-provided arguments.
+        """
+        scripts = {
+            "install": self.root / "scripts/environment/install.sh",
+            "rebuild": self.root / "scripts/environment/rebuild_runtime.sh",
+            "verify": self.root / "scripts/environment/verify.sh",
+        }
+        if action not in scripts:
+            raise ValueError("Unknown maintenance action")
+        if self._running_heavy():
+            raise ValueError("Another job is active; finish it before changing the environment")
+        script = scripts[action]
+        if not script.is_file():
+            raise ValueError(f"Missing maintenance script: {script}")
+        python = self.env.isaac_python()
+        if action in {"install", "rebuild"} and python is None:
+            raise ValueError("Configure an Isaac Lab Python interpreter first")
+        job_id = uuid.uuid4().hex[:16]
+        folder = self.folder / job_id
+        folder.mkdir(parents=True, exist_ok=False)
+        argv = ["bash", str(script)]
+        environment = {
+            "LEGGED_SRC": str(self.env.cpp_sources()),
+            "PYTHONUNBUFFERED": "1",
+            "STUDIO_ISAAC_PYTHON": str(python) if python else "",
+            "PATH": os.environ.get("PATH", ""),
+        }
+        (folder / "spec.json").write_text(json.dumps({
+            "argv": argv, "cwd": str(self.root), "env": environment,
+        }, indent=2) + "\n")
+        process = subprocess.Popen(
+            [sys.executable, "-m", "legged_training.studio.worker", str(folder)],
+            cwd=self.root, start_new_session=True, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        with self._connection() as conn:
+            conn.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (
+                job_id, f"maintenance:{action}", datetime.now(timezone.utc).isoformat(),
+                f"Entorno · {action}", "starting", str(folder), json.dumps(argv), process.pid,
             ))
         return job_id
 
