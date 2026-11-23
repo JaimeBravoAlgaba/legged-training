@@ -394,6 +394,8 @@ Then open `http://127.0.0.1:8080` on the laptop.
   environments, command limits and iterations. Validate or launch. Each launch
   freezes effective YAML copies inside `outputs/studio_specs/`, without
   modifying source configurations.
+- **Results:** select an existing run, read saved metrics and checkpoints,
+  compare nominal/PPO evaluation with Plotly, launch evaluations and resume PPO.
 - **Runs:** supervised process launch, recent job history, log tail and
   confirmation-based process termination. Child processes survive browser
   closure; execution metadata persists in `.studio/jobs.sqlite3`.
