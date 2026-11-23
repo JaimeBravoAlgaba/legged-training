@@ -11,6 +11,10 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(cfg["controller"]["mode"], "static")
         self.assertEqual(cfg["simulation"]["num_envs"], 32)
         self.assertTrue(cfg["_paths"]["runtime"].endswith("static.yaml"))
+        self.assertEqual(
+            cfg["_robot"]["articulation_root_prim_path"],
+            "/base_link/base_link",
+        )
 
     def test_invalid(self):
         with self.assertRaises(SettingsError):
