@@ -85,9 +85,9 @@ def doctor():
         failures.append("sources/config")
     try:
         version = meta.version("rsl-rl-lib")
-        if int(version.split(".")[0]) >= 4:
-            failures.append("rsl-rl-lib incompatible v4")
-            print("NO  RSL-RL >=4: this project currently targets RSL-RL 2/3")
+        if int(version.split(".")[0]) != 3:
+            failures.append("rsl-rl-lib incompatible version")
+            print(f"NO  RSL-RL {version}: expected 3.x (3.0.1 API)")
     except (meta.PackageNotFoundError, ValueError):
         pass
     try:
