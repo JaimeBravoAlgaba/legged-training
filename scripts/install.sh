@@ -3,11 +3,11 @@
 # Isaac Lab / Isaac Sim Conda environment. No ROS or physical motors.
 set -euo pipefail
 
-ROOT_DIR="$(cd -- "$(dirname -- "\${BASH_SOURCE[0]}")/.." && pwd)"
-WORKSPACE="\${ISAAC_WS:-$(dirname -- "$ROOT_DIR")}"
-LEGGED_SRC="\${LEGGED_SRC:-\${WORKSPACE}/legged_ws/src}"
-CONDA_ENV_NAME="\${ISAAC_CONDA_ENV:-isaaclab}"
-GIT_BASE="\${LEGGED_GIT_BASE:-git@github.com:JaimeBravoAlgaba}"
+ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
+WORKSPACE="${ISAAC_WS:-$(dirname -- "$ROOT_DIR")}"
+LEGGED_SRC="${LEGGED_SRC:-${WORKSPACE}/legged_ws/src}"
+CONDA_ENV_NAME="${ISAAC_CONDA_ENV:-isaaclab}"
+GIT_BASE="${LEGGED_GIT_BASE:-git@github.com:JaimeBravoAlgaba}"
 WITH_APT=false
 SKIP_CLONE=false
 SKIP_TESTS=false
@@ -58,9 +58,9 @@ done
 [[ "$(uname -s)" == Linux ]] || die "This installer targets Linux."
 command -v python >/dev/null || die "python not found; activate Conda first."
 command -v git >/dev/null || die "git not found. Install git first."
-[[ -n "\${CONDA_PREFIX:-}" ]] || die "Activate Conda: conda activate \${CONDA_ENV_NAME}"
-[[ "\${CONDA_DEFAULT_ENV:-}" == "$CONDA_ENV_NAME" ]] || \
-  die "Expected Conda environment '$CONDA_ENV_NAME' (active: '\${CONDA_DEFAULT_ENV:-none}'). Set ISAAC_CONDA_ENV if needed."
+[[ -n "${CONDA_PREFIX:-}" ]] || die "Activate Conda: conda activate ${CONDA_ENV_NAME}"
+[[ "${CONDA_DEFAULT_ENV:-}" == "$CONDA_ENV_NAME" ]] || \
+  die "Expected Conda environment '$CONDA_ENV_NAME' (active: '${CONDA_DEFAULT_ENV:-none}'). Set ISAAC_CONDA_ENV if needed."
 export LEGGED_SRC
 
 # Check package availability without importing the simulator before AppLauncher.
@@ -133,7 +133,7 @@ repos=(
 )
 mkdir -p -- "$LEGGED_SRC"
 say "C++ source root: $LEGGED_SRC"
-for name in "\${repos[@]}"; do
+for name in "${repos[@]}"; do
   dir="$LEGGED_SRC/$name"
   if [[ -d "$dir/.git" && -f "$dir/CMakeLists.txt" ]]; then
     printf '  reuse %s\n' "$name"
