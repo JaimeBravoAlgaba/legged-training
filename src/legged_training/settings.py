@@ -37,9 +37,38 @@ def resolve_config(group: str, value: str, root: Path = ROOT) -> Path:
     return path.resolve()
 
 
-def load_experiment(name: str, root: Path = ROOT) -> dict:
+def load_experiment(name: str, root: Path = ROOT, *,
+                    robot: str | None = None,
+                    controller: str | None = None,
+                    controller_config: str | None = None) -> dict:
     source = resolve_config("experiments", name, root)
     cfg = load_yaml(source)
+    if robot is not None:
+        cfg["robot"]["name"] = robot
+    if controller is not None:
+        cfg["controller"]["mode"] = controller
+    if controller_config is not None:
+        cfg["controller"]["config"] = controller_config
+    elif robot is not None or controller is not None:
+        # Robot-specific controller YAML must be selected before loading
+        # a different physical robot. Never reuse 7.08 kg illustrate mass
+        # for Soberano simply because the nominal mode is also "static".
+        selected_robot = cfg["robot"]["name"]
+        selected_mode = cfg["controller"]["mode"]
+        specialized = root / "configs" / "controllers" / f"{selected_robot}_{selected_mode}.yaml"
+        if specialized.is_file():
+            cfg["controller"]["config"] = specialized.stem
+        elif selected_robot == "illustrative":
+            cfg["controller"]["config"] = selected_mode
+        else:
+            raise SettingsError(
+                f"No validated controller YAML for robot={selected_robot!r}, "
+                f"mode={selected_mode!r}. Supply --controller-config explicitly."
+            )
+    if robot is not None or controller is not None or controller_config is not None:
+        cfg["experiment"]["name"] = (
+            f"{cfg['experiment']['name']}_{cfg['robot']['name']}_{cfg['controller']['mode']}"
+        )
     unknown = set(cfg) - TOP_LEVEL
     if unknown:
         raise SettingsError(f"Unknown experiment sections: {sorted(unknown)}")
@@ -125,6 +154,10 @@ def robot_paths(cfg: dict, src: Path) -> dict[str, Path]:
     robot = cfg["_robot"]
     repo = src / robot["description_repo"]
     paths = {k: (repo / robot[k]).resolve() for k in ("urdf", "semantics")}
+    if not paths["urdf"].is_file() and robot.get("xacro"):
+        from .robot_sources import xacro_urdf
+
+        paths["urdf"] = xacro_urdf(robot, src)
     for key, value in paths.items():
         if not value.is_file():
             raise SettingsError(f"Missing robot {key}: {value}")
