@@ -121,7 +121,8 @@ def execute(args, cfg: dict, src: Path):
                 # Evaluation can compare Static baseline with a saved policy.
                 pass
             policy = None if baseline else runner.get_inference_policy(device=wrapped.device)
-            observations, _ = wrapped.get_observations()
+            initial = wrapped.get_observations()
+            observations = initial[0] if isinstance(initial, tuple) else initial
             finished = 0
             reward_sum = 0.0
             steps = 0
