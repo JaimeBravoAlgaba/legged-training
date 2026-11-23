@@ -19,10 +19,11 @@ from isaaclab.sensors import ContactSensor, ContactSensorCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.sim.spawners.from_files import GroundPlaneCfg, spawn_ground_plane
 from isaaclab.utils import configclass
-from isaaclab.utils.math import euler_xyz_from_quat, quat_rotate_inverse
+from isaaclab.utils.math import euler_xyz_from_quat, quat_rotate, quat_rotate_inverse
 
 from legged_training.contracts import ACTION_DIM, OBSERVATION_DIM, canonical_joint_names, reorder_indices
 from legged_training.cpp_adapter import CppBatchAdapter
+from legged_training.foot_frames import foot_frame
 
 
 @configclass
@@ -72,9 +73,18 @@ class StaticResidualEnv(DirectRLEnv):
         if len(expected) != ACTION_DIM or len(self.robot.joint_names) != ACTION_DIM:
             raise ValueError(f"Expected 12 movable joints, URDF={len(expected)} Isaac={len(self.robot.joint_names)}")
         self._joint_ids = list(reorder_indices(self.robot.joint_names, expected))
-        self._foot_ids = list(reorder_indices(self.robot.body_names, cfg.foot_body_names))
-        # Sensor may expose bodies in a different order to articulation.
-        self._sensor_foot_ids = list(reorder_indices(self.feet_sensor.body_names, cfg.foot_body_names))
+        # MJCF->USD may merge fixed terminal tip bodies with their calf parents.
+        # Resolve each semantic URDF foot frame from the actual Isaac body list.
+        self._foot_frames = [foot_frame(cfg.urdf_path, name, list(self.robot.body_names))
+                             for name in cfg.foot_body_names]
+        self._sensor_foot_ids = [
+            list(self.feet_sensor.body_names).index(parent)
+            for _, _, parent in self._foot_frames
+        ]
+        self._foot_offsets = [
+            torch.tensor(offset, device=self.device, dtype=self.robot.data.body_pos_w.dtype)
+            for _, offset, _ in self._foot_frames
+        ]
         self._canonical_names = expected
         self._default_q = self.robot.data.default_joint_pos[:, self._joint_ids]
         self._actions = torch.zeros((self.num_envs, ACTION_DIM), device=self.device)
@@ -129,7 +139,12 @@ class StaticResidualEnv(DirectRLEnv):
         base_pos = data.root_pos_w
         base_vel = data.root_lin_vel_w
         base_ang_vel = data.root_ang_vel_w
-        feet = data.body_pos_w[:, self._foot_ids, :]
+        feet = torch.stack([
+            data.body_pos_w[:, body_id, :] +
+            quat_rotate(data.body_quat_w[:, body_id, :],
+                        offset.unsqueeze(0).expand(self.num_envs, -1))
+            for (body_id, _, _), offset in zip(self._foot_frames, self._foot_offsets)
+        ], dim=1)
         forces = self.feet_sensor.data.net_forces_w[:, self._sensor_foot_ids, :]
         threshold = float(self.cfg.experiment["scenario"]["contact_force_threshold_n"])
         contacts = (torch.linalg.vector_norm(forces, dim=-1) > threshold).float()
