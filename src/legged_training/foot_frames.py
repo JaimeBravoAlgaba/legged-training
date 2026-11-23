@@ -27,3 +27,26 @@ def foot_frame(urdf_path: str | Path, tip: str, actual_bodies: list[str]) -> tup
                 raise ValueError(f"Bad foot frame XYZ: {tip}")
             return actual_bodies.index(parent.get("link")), offset, parent.get("link")
     raise ValueError(f"Cannot find semantic tip {tip} or fixed-foot origin in {urdf_path}")
+
+
+def foot_rigid_prim_paths(
+    urdf_path: str | Path,
+    foot_names: tuple[str, ...] | list[str],
+    rigid_prim_paths: list[str],
+) -> tuple[str, ...]:
+    """Select a PhysX rigid body for each semantic foot, even in nested USD.
+
+    The fixed terminal foot link may be welded into the calf body by the MJCF
+    importer; in that case, map the contact sensor onto the calf rigid body.
+    Keep the original semantic foot order, not the USD traversal order.
+    """
+    names = [path.rsplit("/", 1)[-1] for path in rigid_prim_paths]
+    if len(names) != len(set(names)):
+        raise ValueError("Ambiguous duplicate rigid-body names in MJCF-derived USD")
+    selected = []
+    for tip in foot_names:
+        idx, _, _ = foot_frame(urdf_path, tip, names)
+        selected.append(rigid_prim_paths[idx])
+    if len(set(selected)) != len(selected):
+        raise ValueError("Multiple semantic feet resolve to one rigid body")
+    return tuple(selected)
