@@ -59,7 +59,7 @@ legged-train train --experiment static_residual_flat --max-iterations 100
 legged-train train --experiment static_residual_flat --num-envs 64
 ```
 
-The initial model comes from `legged-robot-description-cpp/robots/quadruped/robot.urdf`. `assets` converts it into a cached USD asset using Isaac Lab's `UrdfConverter`. No independent model copy is maintained.
+The C++ kinematic model comes from `legged-robot-description-cpp/robots/quadruped/robot.urdf`. This illustrative URDF has no inertial or collision tags, so **physics must come from** `legged-platform-cpp/models/illustrative_quadruped.xml`. `assets` strips its world-only decorations and converts the physically specified MJCF into a cached USD with Isaac Lab's `MjcfConverter`. Both sources remain owned by their original C++ repositories; no divergent hand-maintained robot model is copied.
 
 For a saved run `outputs/static_residual_flat_YYYYMMDDTHHMMSSZ/`:
 
