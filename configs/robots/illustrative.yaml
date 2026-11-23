@@ -1,5 +1,8 @@
 name: illustrative
 description_repo: legged-robot-description-cpp
+asset_format: mjcf
+simulation_repo: legged-platform-cpp
+mjcf: models/illustrative_quadruped.xml
 urdf: robots/quadruped/robot.urdf
 semantics: robots/quadruped/config.yaml
 base_height_m: 0.378
