@@ -12,7 +12,7 @@ jobs:
         with:
           python-version: "3.11"
       - name: Install minimal dependencies
-        run: python -m pip install -e '.[test]'
+        run: python -m pip install -e '.[test,studio]'
       - name: Validate Conda installer shell syntax and usage
         run: |
           bash -n scripts/install.sh
@@ -25,5 +25,25 @@ jobs:
         run: python -m compileall -q src tests
       - name: Run offline unit tests
         run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Verify Studio pages without Isaac Sim
+        run: |
+          set -euo pipefail
+          python -m legged_training.studio.main --help
+          python -m legged_training.studio.main --host 127.0.0.1 --port 8765 > /tmp/studio.log 2>&1 &
+          PID=$!
+          trap 'kill "$PID" 2>/dev/null || true' EXIT
+          ok=0
+          for i in $(seq 1 80); do
+            if curl -fsS http://127.0.0.1:8765/ >/dev/null 2>&1; then ok=1; break; fi
+            sleep 0.25
+          done
+          if [[ "$ok" != 1 ]]; then cat /tmp/studio.log; exit 1; fi
+          for route in / /robots /configurations /controllers /environments /experiments /runs /git /installation /settings; do
+            echo "Checking $route"
+            if ! curl --fail --silent --show-error "http://127.0.0.1:8765$route" -o /dev/null; then
+              cat /tmp/studio.log
+              exit 1
+            fi
+          done
       - name: Inspect CLI list
         run: legged-train list
