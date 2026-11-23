@@ -68,6 +68,10 @@ class StaticResidualEnv(DirectRLEnv):
     cfg: StaticResidualEnvCfg
 
     def __init__(self, cfg: StaticResidualEnvCfg, render_mode=None, **kwargs):
+        # Separate command RNG from PPO's network initialization. Identical seeds
+        # and scenarios give comparable commanded velocities during evaluation.
+        self._command_generator = torch.Generator(device=str(cfg.sim.device))
+        self._command_generator.manual_seed(int(cfg.seed))
         super().__init__(cfg, render_mode, **kwargs)
         expected = canonical_joint_names(cfg.urdf_path)
         if len(expected) != ACTION_DIM or len(self.robot.joint_names) != ACTION_DIM:
@@ -118,7 +122,7 @@ class StaticResidualEnv(DirectRLEnv):
         scenario = self.cfg.experiment["scenario"]
         for i, axis in enumerate(("vx_range", "vy_range", "wz_range")):
             low, high = map(float, scenario[axis])
-            self._commands[env_ids, i] = low + (high - low) * torch.rand(len(env_ids), device=self.device)
+            self._commands[env_ids, i] = low + (high - low) * torch.rand(len(env_ids), device=self.device, generator=self._command_generator)
 
     def _pre_physics_step(self, actions: torch.Tensor):
         self._actions = torch.clamp(actions, -1.0, 1.0).clone()
