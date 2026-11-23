@@ -48,6 +48,18 @@ def load_experiment(name: str, root: Path = ROOT) -> dict:
             raise SettingsError(f"Missing or invalid {section} section")
     if cfg["controller"].get("mode") not in {"kinematic", "static", "mpc"}:
         raise SettingsError("controller.mode must be kinematic, static or mpc")
+    from .contracts import OBSERVATION_FIELDS
+    obs = cfg.get("observations", {})
+    expected_order = [name for name, _ in OBSERVATION_FIELDS]
+    if obs.get("actor") != expected_order:
+        raise SettingsError(f"Actor observation contract must match canonical order: {expected_order}")
+    reward_keys = {"velocity_tracking", "yaw_tracking", "upright", "height_tracking", "residual_penalty", "residual_rate_penalty"}
+    if set(cfg["rewards"]) != reward_keys:
+        raise SettingsError(f"Reward terms must be exactly {sorted(reward_keys)} in V1")
+    if set(cfg["termination"]) != {"min_height_m", "max_tilt_rad"}:
+        raise SettingsError("Unknown/missing termination limits")
+    if float(cfg["termination"]["min_height_m"]) <= 0 or float(cfg["termination"]["max_tilt_rad"]) <= 0:
+        raise SettingsError("Termination limits must be positive")
     if cfg["policy"].get("type") != "joint_position_residual":
         raise SettingsError("Only joint_position_residual is implemented")
     if cfg["agent"].get("algorithm") != "ppo":
