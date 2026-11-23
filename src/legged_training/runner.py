@@ -54,13 +54,37 @@ def execute(args, cfg: dict, src: Path):
     from .settings import ROOT
     from .provenance import initialize_run
 
-    if args.command == "train":
+    if args.command in ("train", "smoke"):
         run = initialize_run(cfg, src)
     else:
         run = Path(args.run).resolve()
     if args.command == "play":
         cfg["simulation"]["num_envs"] = 1
     env = make_environment(cfg, src)
+    if args.command == "smoke":
+        finished = 0
+        failures = 0
+        totals = []
+        try:
+            env.reset()
+            for i in range(args.steps):
+                actions = torch.zeros((env.unwrapped.num_envs, ACTION_DIM), device=env.unwrapped.device)
+                _, reward, terminated, truncated, _ = env.step(actions)
+                if not torch.all(torch.isfinite(reward)):
+                    raise RuntimeError(f"Non-finite reward at smoke step {i}")
+                failures += int(env.unwrapped._last_failure.sum().item())
+                finished += int((terminated | truncated).sum().item())
+                totals.append(float(reward.mean().item()))
+            result = {"steps": args.steps, "num_envs": env.unwrapped.num_envs,
+                      "episodes_completed": finished, "invalid_controller_steps": failures,
+                      "mean_reward": sum(totals) / max(len(totals), 1)}
+            write_json(run / "smoke.json", result)
+            print(json.dumps(result, indent=2))
+            if failures:
+                raise RuntimeError(f"C++ controller produced invalid commands in smoke test: {failures}")
+        finally:
+            env.close()
+        return
     wrapped = RslRlVecEnvWrapper(env)
     train_cfg = load_yaml(cfg["_paths"]["agent"])
     train_cfg["seed"] = int(cfg["experiment"]["seed"])
