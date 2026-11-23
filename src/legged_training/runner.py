@@ -52,9 +52,6 @@ def make_environment(cfg: dict, src: Path):
 
 
 def execute(args, cfg: dict, src: Path):
-    from .settings import ROOT
-    from .provenance import initialize_run
-
     if args.command in ("train", "smoke"):
         run = initialize_run(cfg, src)
     else:
@@ -89,6 +86,11 @@ def execute(args, cfg: dict, src: Path):
     wrapped = RslRlVecEnvWrapper(env)
     train_cfg = load_yaml(cfg["_paths"]["agent"])
     train_cfg["seed"] = int(cfg["experiment"]["seed"])
+    # RSL-RL 4 changed the observation-group contract; the v1 project pins 2/3.
+    import importlib.metadata
+    version = importlib.metadata.version("rsl-rl-lib")
+    if int(version.split(".")[0]) >= 4:
+        raise RuntimeError("RSL-RL >=4 requires migration of obs_groups; use RSL-RL 2/3 with Isaac Lab 2.3")
     torch.manual_seed(train_cfg["seed"])
     torch.cuda.manual_seed_all(train_cfg["seed"])
     device = str(cfg["simulation"].get("device", "cuda:0"))
