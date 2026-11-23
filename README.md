@@ -116,7 +116,7 @@ The residual actor outputs 12 normalized actions in [-1,1]; the Python bridge sc
 - The first prototype supports only illustrative quadruped, flat ground, PPO, Static and positional residuals; plugins for Kinematic/MPC, recovery, multiple terrains and Soberano_v0 are future work.
 - The C++ pybind exposes final joint commands but not unmodified nominal q_ref, swing phases, nominal contact modes or diagnostics; these are not silently reconstructed in Python.
 - The first policy assumes measured base velocity/contacts are available. Future deployment must provide compatible estimators and apply observation noise/randomization for sim-to-real.
-- The first environment assumes the URDF importer preserves 12 joints and four foot bodies. It **fails early** if the model or contact sensor body names do not match.
+- The first environment activates PhysX contact reporters on the imported robot and assumes the URDF importer preserves 12 joints and four foot bodies. It **fails early** if the model or contact sensor body names do not match.
 - The explicit torque effort mapping and contact-sensor foot indexing must be validated against the specific Isaac Lab version before claiming sim-to-sim equivalence.
 - Resume restores model/optimizer state through RSL-RL; exact physics RNG state is not currently serialized.
 - The new project has no effect on `legged-ros2`, the physical motors or Pedro's development branches.
