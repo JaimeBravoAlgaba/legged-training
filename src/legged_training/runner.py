@@ -69,7 +69,11 @@ def make_environment(cfg: dict, src: Path, *, interactive: bool = False):
 
 
 def execute(args, cfg: dict, src: Path, *, app=None):
-    if args.command in ("train", "smoke", "finetune"):
+    if args.command in ("train", "smoke", "finetune") or (
+        args.command == "play" and args.run is None
+    ):
+        # A new nominal GUI session snapshots the current experiment/YAML
+        # exactly like training; existing RL runs remain immutable.
         run = initialize_run(cfg, src)
     else:
         run = Path(args.run).resolve()
