@@ -1,0 +1,23 @@
+# Canonical real Soberano Xacro from legged-robot-description-cpp.
+# All masses, inertias, link frames and collision primitives come from Xacro.
+# An expanded URDF is cached automatically; no ROS runtime or DAE assets required.
+name: soberano
+description_repo: legged-robot-description-cpp
+asset_format: urdf
+urdf: robots/soberano/robot.urdf
+xacro: robots/soberano/xacro/robot.xacro
+xacro_package: soberano_description
+visual_mode: collision_proxy
+semantics: robots/soberano/config.yaml
+# URDF converter sets the articulation root; leave unpinned until USD verified.
+base_height_m: 0.370
+foot_radius_m: 0.020
+foot_body_names: [FL_foot, FR_foot, RL_foot, RR_foot]
+# Geometric initialization (not necessarily stable with contact/actuator limits).
+initial_joint_angles:
+  hip: 0.0
+  thigh: 0.6
+  calf: -1.2
+# Global conservative cap from Xacro: hip/thigh 23.7 Nm; calf 35.55 Nm.
+# Do not exceed the weaker joint limit without per-joint torque caps.
+effort_limit_nm: 23.7
