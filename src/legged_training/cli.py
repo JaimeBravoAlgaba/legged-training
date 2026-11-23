@@ -157,13 +157,20 @@ def main(argv=None):
                 from .runner import execute
                 execute(args, cfg, src)
         except BaseException:
-            # Isaac Sim's app.close() can mask a Python exception during
-            # shutdown. Emit it before closing Kit, including SystemExit.
+            # Kit shutdown can raise SystemExit(0), silently replacing an
+            # earlier Python exception. Close Kit *inside* the handler,
+            # suppress only shutdown failures, then re-raise the original.
             import traceback
             traceback.print_exc(file=sys.stderr)
             sys.stderr.flush()
+            try:
+                if os.environ.get("LEGGED_DEBUG_STARTUP") == "1":
+                    print("[legged-training][startup] closing Kit after error", flush=True)
+                app.close()
+            except BaseException as shutdown_error:
+                print(f"[legged-training] Kit shutdown: {shutdown_error!r}", file=sys.stderr)
             raise
-        finally:
+        else:
             if os.environ.get("LEGGED_DEBUG_STARTUP") == "1":
                 print("[legged-training][startup] closing Kit", flush=True)
             app.close()
