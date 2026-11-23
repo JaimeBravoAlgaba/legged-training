@@ -65,6 +65,8 @@ For a saved run `outputs/static_residual_flat_YYYYMMDDTHHMMSSZ/`:
 
 ```bash
 legged-train resume --run outputs/<run> --checkpoint latest --max-iterations 200
+# Transfer weights to a NEW run, without restoring the original optimizer state:
+legged-train finetune --experiment static_residual_flat --from-run outputs/<run> --max-iterations 200
 legged-train evaluate --run outputs/<run> --episodes 16
 legged-train evaluate --run outputs/<run> --nominal-only --episodes 16
 legged-train play --run outputs/<run> --episodes 5
@@ -118,7 +120,7 @@ The residual actor outputs 12 normalized actions in [-1,1]; the Python bridge sc
 - The first policy assumes measured base velocity/contacts are available. Future deployment must provide compatible estimators and apply observation noise/randomization for sim-to-real.
 - The first environment activates PhysX contact reporters on the imported robot and assumes the URDF importer preserves 12 joints and four foot bodies. It **fails early** if the model or contact sensor body names do not match.
 - The explicit torque effort mapping and contact-sensor foot indexing must be validated against the specific Isaac Lab version before claiming sim-to-sim equivalence.
-- Resume restores model/optimizer state through RSL-RL; exact physics RNG state is not currently serialized.
+- Resume restores model/optimizer state through RSL-RL; fine-tuning starts a new run from actor/critic weights without restoring its optimizer. Exact physics RNG state is not currently serialized.
 - The new project has no effect on `legged-ros2`, the physical motors or Pedro's development branches.
 
 Official documentation: https://isaac-sim.github.io/IsaacLab/v2.3.2/source/tutorials/03_envs/create_direct_rl_env.html
