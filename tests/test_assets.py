@@ -4,7 +4,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from legged_training.assets import strip_world_geometries, enable_mjcf_importer
-from legged_training.foot_frames import foot_frame
+from legged_training.foot_frames import foot_frame, foot_rigid_prim_paths
 
 
 class AssetTest(unittest.TestCase):
@@ -25,6 +25,43 @@ class AssetTest(unittest.TestCase):
             src.write_text("<robot><joint type='fixed' name='foot_fixed'><parent link='calf'/><child link='foot'/><origin xyz='0 0 -0.2'/></joint></robot>")
             self.assertEqual(foot_frame(src, "foot", ["base", "calf"]), (1, (0., 0., -.2), "calf"))
             self.assertEqual(foot_frame(src, "foot", ["foot", "base"]), (0, (0., 0., 0.), "foot"))
+
+    def test_nested_usd_foot_sensor_mapping(self):
+        with tempfile.TemporaryDirectory() as td:
+            urdf = Path(td) / "robot.urdf"
+            urdf.write_text(
+                "<robot>"
+                + "".join(
+                    f"<joint name='{leg}_foot_fixed' type='fixed'>"
+                    f"<parent link='{leg}_calf_link'/>"
+                    f"<child link='{leg}_foot'/>"
+                    "<origin xyz='0 0 -0.2'/></joint>"
+                    for leg in ("FL", "FR", "RL", "RR")
+                )
+                + "</robot>"
+            )
+            # Imported MJCF body hierarchy is nested, not four direct
+            # children of /Robot. It also need not match semantic order.
+            base = "/World/envs/env_0/Robot/base_link/base_link"
+            names = ["RR", "FL", "RL", "FR"]
+            bodies = [f"{base}/{leg}_hip_link/{leg}_calf_link" for leg in names]
+            selected = foot_rigid_prim_paths(
+                urdf, ["FL_foot", "FR_foot", "RL_foot", "RR_foot"],
+                bodies,
+            )
+            self.assertEqual(selected, tuple(
+                f"{base}/{leg}_hip_link/{leg}_calf_link"
+                for leg in ("FL", "FR", "RL", "RR")
+            ))
+
+    def test_missing_foot_body_is_not_silent(self):
+        with tempfile.TemporaryDirectory() as td:
+            urdf = Path(td) / "robot.urdf"
+            urdf.write_text("<robot><joint name='fixed' type='fixed'>"
+                            "<parent link='calf'/><child link='foot'/>"
+                            "</joint></robot>")
+            with self.assertRaisesRegex(ValueError, "parent body missing"):
+                foot_rigid_prim_paths(urdf, ["foot"], ["/World/Robot/base"])
 
     def test_headless_importer_activation(self):
         class Manager:
