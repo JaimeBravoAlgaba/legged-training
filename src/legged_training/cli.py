@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -147,13 +148,24 @@ def main(argv=None):
             args.command != "play" and cfg["simulation"]["headless"])})
         app = launcher.app
         try:
+            if os.environ.get("LEGGED_DEBUG_STARTUP") == "1":
+                print("[legged-training][startup] Kit launched", flush=True)
             if args.command == "assets":
                 from .assets import prepare_asset
                 print(prepare_asset(cfg, src, force=args.force))
             else:
                 from .runner import execute
                 execute(args, cfg, src)
+        except BaseException:
+            # Isaac Sim's app.close() can mask a Python exception during
+            # shutdown. Emit it before closing Kit, including SystemExit.
+            import traceback
+            traceback.print_exc(file=sys.stderr)
+            sys.stderr.flush()
+            raise
         finally:
+            if os.environ.get("LEGGED_DEBUG_STARTUP") == "1":
+                print("[legged-training][startup] closing Kit", flush=True)
             app.close()
         return 0
     except (SettingsError, OSError, ValueError, RuntimeError, ImportError) as exc:
