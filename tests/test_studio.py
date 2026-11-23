@@ -129,7 +129,7 @@ class GitServiceTest(unittest.TestCase):
         self.assertTrue(self.git.status("legged-training"))
         self.assertIn("changed", self.git.diff("legged-training", "README.md"))
         self.git.stage("legged-training", "README.md")
-        sha = self.git.commit("Update test readme")
+        sha = self.git.commit("legged-training", "Update test readme")
         self.assertGreaterEqual(len(sha), 7)
         self.assertFalse(self.git.status("legged-training"))
 
@@ -139,7 +139,7 @@ class GitServiceTest(unittest.TestCase):
         with self.assertRaises(ConfigError):
             self.git.repo("other")
         with self.assertRaises(ConfigError):
-            self.git.commit("bad")
+            self.git.commit("legged-training", "bad")
 
 
 class WorkerTest(unittest.TestCase):
