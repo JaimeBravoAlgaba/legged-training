@@ -13,6 +13,10 @@ jobs:
           python-version: "3.11"
       - name: Install minimal dependencies
         run: python -m pip install -e .
+      - name: Validate Conda installer shell syntax and usage
+        run: |
+          bash -n scripts/install.sh
+          bash scripts/install.sh --help
       - name: Compile all Python sources
         run: python -m compileall -q src tests
       - name: Run offline unit tests
