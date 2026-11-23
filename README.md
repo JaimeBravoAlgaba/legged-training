@@ -346,6 +346,141 @@ RSL-RL 3.0.1):
 - SSH with no desktop is supported: `smoke`, `train` and `evaluate`
   use headless Kit; graphical `play` is not required.
 
+## Multi-robot: Illustrative / Soberano (2026-11-23)
+
+The command-line interface supports selecting **robot, nominal C++ locomotion
+mode and controller YAML** without creating/training a PPO checkpoint. The
+physical Soberano integration is new; its source-derived inertials and collision
+shapes are implemented but **Soberano URDF→USD and physical gait are not yet
+GPU-validated**. The earlier Illustrative MJCF workflow is unchanged.
+
+### Nominal interactive GUI, no trained policy needed
+
+```bash
+conda activate isaaclab
+cd ~/isaac_ws/legged-training
+git pull --ff-only
+export LEGGED_SRC="$HOME/isaac_ws/legged_ws/src"
+
+# Already validated: illustrative with Static feedforward.
+legged-train play --experiment static_residual_flat \
+  --robot illustrative --controller static --nominal-only --teleop keyboard
+
+# Disable static force feedforward; keep IK, gait and joint PD.
+legged-train play --experiment static_residual_flat \
+  --robot illustrative --controller kinematic --nominal-only --teleop keyboard
+```
+
+For Soberano, install the optional Xacro executable **inside the active Conda
+environment**:
+
+```bash
+python -m pip install -e '.[soberano]'
+
+# Inspect effective experiment and native controller selection *offline*.
+python - <<'PY'
+from legged_training.settings import load_experiment
+cfg = load_experiment("static_residual_flat", robot="soberano", controller="static")
+print("Robot YAML:", cfg["_paths"]["robot"])
+print("Controller:", cfg["_paths"]["runtime"])
+print("Model format:", cfg["_robot"]["asset_format"])
+PY
+
+# First convert the physical URDF to USD (caches the result).
+legged-train assets --experiment soberano_static_flat
+
+# Check first without a viewport. Do not train PPO until this passes.
+legged-train smoke --experiment soberano_static_flat --num-envs 1 --steps 100
+
+# Only after a successful smoke test:
+legged-train play --experiment soberano_static_flat \
+  --nominal-only --teleop keyboard
+
+# Alternate mode, still with the same Soberano model:
+legged-train play --experiment static_residual_flat \
+  --robot soberano --controller kinematic --nominal-only --teleop keyboard
+```
+
+If the Xacro executable is missing, the CLI stops **before** booting Isaac Sim
+with a clear installation error. The expansion uses canonical
+`legged-robot-description-cpp/robots/soberano/xacro/*.xacro`, rewrites only the
+legacy `$(find soberano_description)` include lookup in a temporary directory,
+and stores a generated URDF under `assets/cache/soberano/description/`.
+It does not alter the original repository. No ROS 2 runtime or DAE mesh download
+is required.
+
+**Soberano physics:** Isaac Lab imports the generated canonical URDF via its
+native `UrdfConverter` (no fabricated MJCF). All link masses, inertia tensors,
+joints and primitive collision shapes are preserved. The original per-link masses
+sum to **15.098 kg** (the C++ Static controller verifies this against the
+`stance_controller.mass_kg` YAML value). The Xacro declares 0.020 m feet and
+hip/thigh joint limits of 23.7 Nm, so the first simulation conservatively caps
+**all 12 actuators at 23.7 Nm**; calf-specific higher limits can be studied
+later. The root is free-floating and imported joint drives are disabled to
+avoid double-applying PD gains; the existing C++ HybridPD → effort pipeline
+continues to own all joint control.
+
+The original Soberano COLLADA visual meshes are not shipped with the training
+project. The `collision_proxy` visual mode reuses the **original collision
+primitives** as simplified visuals; it does not change any collision, inertial
+or joint data. Importing and retaining original DAE meshes for higher visual
+fidelity is future work. Initial joint configuration and locomotion gains are
+**starting hypotheses, not validated Soberano dynamics**.
+
+| Robot YAML | Controller YAML | Nominal mode | Source |
+| --- | --- | --- | --- |
+| `illustrative.yaml` | `static.yaml` | static | Physics MJCF + URDF IK |
+| `illustrative.yaml` | `kinematic.yaml` | kinematic | Same physical MJCF |
+| `soberano.yaml` | `soberano_static.yaml` | static | Canonical Xacro→URDF |
+| `soberano.yaml` | `soberano_kinematic.yaml` | kinematic | Same physical URDF |
+
+### Selecting a YAML file explicitly
+
+You can pass `--controller-config configs/controllers/custom.yaml` alongside
+`--robot` and `--controller`. The native `locomotion.control_mode` **must
+match** the CLI `--controller`; the loader rejects contradictory settings.
+The robot-specific controller is chosen automatically for known robot/mode pairs.
+For example:
+
+```bash
+cp configs/controllers/soberano_static.yaml configs/controllers/soberano_static_test.yaml
+# Edit controller gains, gait period/duty or touchdown in *_test.yaml.
+legged-train play --experiment soberano_static_flat \
+  --controller static \
+  --controller-config configs/controllers/soberano_static_test.yaml \
+  --nominal-only --teleop keyboard
+```
+
+The same flags are supported by `assets`, `smoke`, `train` and `finetune`.
+To start new PPO training with an explicitly selected robot/controller:
+
+```bash
+# Only after Soberano can walk stably with nominal Static.
+legged-train train --experiment soberano_static_flat \
+  --num-envs 32 --max-iterations 10 --headless
+```
+
+Each new train/smoke/live nominal-play run gets its own immutable configuration
+snapshot under `outputs/`; a live nominal play session no longer needs
+`--run`. Existing trained policy playback remains unchanged:
+
+```bash
+legged-train play --run outputs/static_residual_flat_YYYYMMDDTHHMMSSZ \
+  --checkpoint latest --teleop keyboard
+```
+
+The `--run` mode deliberately **rejects robot/controller overrides**: a
+checkpoint trained for one robot must never be silently replayed on another.
+To tune a controller, launch a fresh nominal `--experiment` instead.
+`legged-train list` prints the currently available experiment profiles.
+
+**Current constraints:** only a four-limbed, 12-DOF robot with
+`*_hip_joint`, `*_thigh_joint`, `*_calf_joint` and four semantic feet is
+supported by the V1 actor and native adapter. Robot URDF and USD joint names
+must agree, with the same physical kinematics/frames. Soberano's URDF importer
+may require root/frame mapping adjustments after the first on-GPU smoke.
+A Go2-specific physical model and configuration have **not** been added yet.
+
 ## Native C++ controller YAML
 
 `configs/controllers/static.yaml` is passed without reinterpretation to `legged-runtime-cpp::loadRuntimeConfig`:
@@ -385,7 +520,7 @@ The residual actor outputs 12 normalized actions in [-1,1]; the Python bridge sc
 ## Limitations and next steps
 
 - **First GPU smoke/evaluation and PPO plumbing run succeeded on 2026-11-23**; longer training, reproducibility across machines, command tracking and sim-to-real deployment remain unvalidated.
-- The first prototype supports only illustrative quadruped, flat ground, PPO, Static and positional residuals; plugins for Kinematic/MPC, recovery, multiple terrains and Soberano_v0 are future work.
+- The first GPU-validated prototype supports the illustrative quadruped on flat ground with Static and positional residual PPO. Nominal kinematic mode and a physical Soberano Xacro→URDF importer are implemented but not yet physically validated on GPU; MPC, recovery, additional terrains and Go2 remain future work.
 - The C++ pybind exposes final joint commands but not unmodified nominal q_ref, swing phases, nominal contact modes or diagnostics; these are not silently reconstructed in Python.
 - The first policy assumes measured base velocity/contacts are available. Future deployment must provide compatible estimators and apply observation noise/randomization for sim-to-real.
 - The first environment enables individual PhysX contact reporters on nested MJCF-imported rigid foot bodies and checks 12 actuated joints against the URDF and semantic foot names. It **fails early** when model/contact frame names do not match.
