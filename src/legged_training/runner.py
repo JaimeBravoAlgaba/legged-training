@@ -143,7 +143,7 @@ def execute(args, cfg: dict, src: Path):
             reward_sum = 0.0
             steps = 0
             fallen = 0
-            from isaaclab.utils.math import quat_rotate_inverse
+            from isaaclab.utils.math import quat_apply_inverse
             sums = {"vx_abs_error": 0.0, "vy_abs_error": 0.0, "wz_abs_error": 0.0,
                     "tilt_rms_rad": 0.0, "height_abs_error_m": 0.0,
                     "cpp_batch_ms": 0.0, "gpu_to_cpu_ms": 0.0, "cpu_to_gpu_ms": 0.0}
@@ -157,8 +157,8 @@ def execute(args, cfg: dict, src: Path):
                     steps += 1
                     u = env.unwrapped
                     d = u.robot.data
-                    lin_b = quat_rotate_inverse(d.root_quat_w, d.root_lin_vel_w)
-                    ang_b = quat_rotate_inverse(d.root_quat_w, d.root_ang_vel_w)
+                    lin_b = quat_apply_inverse(d.root_quat_w, d.root_lin_vel_w)
+                    ang_b = quat_apply_inverse(d.root_quat_w, d.root_ang_vel_w)
                     sums["vx_abs_error"] += float(torch.abs(lin_b[:, 0] - u._commands[:, 0]).mean().item())
                     sums["vy_abs_error"] += float(torch.abs(lin_b[:, 1] - u._commands[:, 1]).mean().item())
                     sums["wz_abs_error"] += float(torch.abs(ang_b[:, 2] - u._commands[:, 2]).mean().item())
