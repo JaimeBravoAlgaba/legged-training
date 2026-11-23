@@ -101,6 +101,9 @@ class StaticResidualEnv(DirectRLEnv):
         self._previous_actions = torch.zeros_like(self._actions)
         self._action_change = torch.zeros_like(self._actions)
         self._commands = torch.zeros((self.num_envs, 3), device=self.device)
+        # Enabled only by interactive play. Training/evaluation retain the
+        # original randomized command distribution.
+        self._manual_commands_enabled = False
         self._pending_resets: list[int] = []
         self._last_failure = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
         self.adapter = CppBatchAdapter(cfg.urdf_path, cfg.semantics_path, cfg.runtime_yaml,
@@ -182,13 +185,30 @@ class StaticResidualEnv(DirectRLEnv):
             low, high = map(float, scenario[axis])
             self._commands[env_ids, i] = low + (high - low) * torch.rand(len(env_ids), device=self.device, generator=self._command_generator)
 
+    def enable_manual_commands(self) -> None:
+        """Disable randomized commands for GUI/streamed SE(2) teleoperation."""
+        self._manual_commands_enabled = True
+        self._commands.zero_()
+
+    def set_manual_command(self, command: torch.Tensor) -> None:
+        """Set one body-frame (vx, vy, wz) command for the single play robot."""
+        if not self._manual_commands_enabled or self.num_envs != 1:
+            raise RuntimeError("Manual commands require one interactive environment")
+        command = torch.as_tensor(command, device=self.device, dtype=self._commands.dtype)
+        if command.shape != (3,) or not bool(torch.isfinite(command).all()):
+            raise ValueError("Teleop requires a finite velocity vector [vx, vy, wz]")
+        scenario = self.cfg.experiment["scenario"]
+        for i, axis in enumerate(("vx_range", "vy_range", "wz_range")):
+            low, high = map(float, scenario[axis])
+            self._commands[0, i] = torch.clamp(command[i], low, high)
+
     def _pre_physics_step(self, actions: torch.Tensor):
         self._actions = torch.clamp(actions, -1.0, 1.0).clone()
         self._action_change = self._actions - self._previous_actions
         self._previous_actions = self._actions.clone()
         interval = max(1, round(float(self.cfg.experiment["scenario"]["resample_s"]) /
                                  (self.cfg.decimation * self.cfg.sim.dt)))
-        if int(self.common_step_counter) % interval == 0:
+        if not self._manual_commands_enabled and int(self.common_step_counter) % interval == 0:
             self._sample_commands(torch.arange(self.num_envs, device=self.device))
 
     def _state_tensors(self):
@@ -297,4 +317,7 @@ class StaticResidualEnv(DirectRLEnv):
             self._previous_actions[env_ids] = 0
             self._action_change[env_ids] = 0
             self._last_failure[env_ids] = False
-            self._sample_commands(env_ids)
+            if self._manual_commands_enabled:
+                self._commands[env_ids] = 0.0
+            else:
+                self._sample_commands(env_ids)
