@@ -15,16 +15,19 @@ def parser():
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="list available experiments")
     sub.add_parser("doctor", help="validate local packages and C++ sources")
-    for name in ("assets", "smoke", "train", "resume", "evaluate", "play", "export"):
+    for name in ("assets", "smoke", "train", "finetune", "resume", "evaluate", "play", "export"):
         s = sub.add_parser(name)
         if name == "assets":
             s.add_argument("--experiment", default="static_residual_flat")
             s.add_argument("--force", action="store_true")
-        elif name in ("train", "smoke"):
+        elif name in ("train", "smoke", "finetune"):
             s.add_argument("--experiment", default="static_residual_flat")
             s.add_argument("--num-envs", type=int)
-            if name == "train":
+            if name in ("train", "finetune"):
                 s.add_argument("--max-iterations", type=int)
+                if name == "finetune":
+                    s.add_argument("--from-run", required=True, type=Path)
+                    s.add_argument("--checkpoint", default="latest")
             else:
                 s.add_argument("--steps", type=int, default=300)
         else:
@@ -41,7 +44,7 @@ def parser():
                 s.add_argument("--format", choices=["onnx"], default="onnx")
         if name != "export":
             s.add_argument("--legged-src", type=str, default=None)
-        if name in ("train", "resume", "evaluate", "play"):
+        if name in ("train", "finetune", "resume", "evaluate", "play"):
             s.add_argument("--headless", action="store_true", help="override experiment UI and run without window")
     return p
 
@@ -120,17 +123,17 @@ def main(argv=None):
             from .export import export_onnx
             export_onnx(args.run, args.checkpoint)
             return 0
-        cfg = load_experiment(args.experiment) if args.command in ("assets", "smoke", "train") else _load_from_run(args.run)
+        cfg = load_experiment(args.experiment) if args.command in ("assets", "smoke", "train", "finetune") else _load_from_run(args.run)
         src = source_root(args.legged_src)
         robot_paths(cfg, src)
-        if args.command in ("train", "smoke"):
+        if args.command in ("train", "smoke", "finetune"):
             if args.num_envs:
                 cfg["simulation"]["num_envs"] = args.num_envs
-            if args.command == "train" and args.max_iterations:
+            if args.command in ("train", "finetune") and args.max_iterations:
                 cfg["agent"]["max_iterations"] = args.max_iterations
         from isaaclab.app import AppLauncher
-        launcher = AppLauncher({"headless": args.command != "play" and (
-            getattr(args, "headless", False) or cfg["simulation"]["headless"])})
+        launcher = AppLauncher({"headless": getattr(args, "headless", False) or (
+            args.command != "play" and cfg["simulation"]["headless"])})
         app = launcher.app
         try:
             if args.command == "assets":
