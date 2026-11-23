@@ -44,6 +44,10 @@ def prepare_asset(cfg: dict, src: Path | None = None, *, force: bool = False) ->
     usd = cache / "robot.usd"
     if usd.is_file() and not force:
         return usd
+    # The minimal Isaac Lab headless Kit experience doesn't always load the
+    # MJCF importer. Isaac Lab 2.3.x uses legacy Kit commands for conversion,
+    # and they are only registered when this extension starts (Isaac Sim 5.1).
+    enable_mjcf_importer()
     from isaaclab.sim.converters import MjcfConverter, MjcfConverterCfg
 
     cache.mkdir(parents=True, exist_ok=True)
@@ -62,3 +66,25 @@ def prepare_asset(cfg: dict, src: Path | None = None, *, force: bool = False) ->
     if not result.is_file():
         raise RuntimeError(f"Isaac Lab MJCF conversion did not produce {result}")
     return result
+
+
+def enable_mjcf_importer(manager=None) -> None:
+    """Enable the Isaac Sim 5.1 importer before calling Isaac Lab's MjcfConverter.
+
+    Called only after AppLauncher has started; avoid importing omni at module
+    import time so offline tests/CLI can run without Isaac Sim.
+    """
+    extension_name = "isaacsim.asset.importer.mjcf"
+    if manager is None:
+        import omni.kit.app
+
+        app = omni.kit.app.get_app()
+        if app is None:
+            raise RuntimeError("Kit must be started before enabling the MJCF importer")
+        manager = app.get_extension_manager()
+    if not manager.is_extension_enabled(extension_name):
+        manager.set_extension_enabled_immediate(extension_name, True)
+    if not manager.is_extension_enabled(extension_name):
+        raise RuntimeError(
+            f"Could not enable {extension_name}; check the Isaac Sim extension registry"
+        )
