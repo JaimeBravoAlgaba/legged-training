@@ -15,15 +15,18 @@ def parser():
     sub = p.add_subparsers(dest="command", required=True)
     sub.add_parser("list", help="list available experiments")
     sub.add_parser("doctor", help="validate local packages and C++ sources")
-    for name in ("assets", "train", "resume", "evaluate", "play", "export"):
+    for name in ("assets", "smoke", "train", "resume", "evaluate", "play", "export"):
         s = sub.add_parser(name)
         if name == "assets":
             s.add_argument("--experiment", default="static_residual_flat")
             s.add_argument("--force", action="store_true")
-        elif name == "train":
+        elif name in ("train", "smoke"):
             s.add_argument("--experiment", default="static_residual_flat")
             s.add_argument("--num-envs", type=int)
-            s.add_argument("--max-iterations", type=int)
+            if name == "train":
+                s.add_argument("--max-iterations", type=int)
+            else:
+                s.add_argument("--steps", type=int, default=300)
         else:
             s.add_argument("--run", required=True, type=Path)
             if name in ("evaluate", "play"):
@@ -104,13 +107,13 @@ def main(argv=None):
             from .export import export_onnx
             export_onnx(args.run, args.checkpoint)
             return 0
-        cfg = load_experiment(args.experiment) if args.command in ("assets", "train") else _load_from_run(args.run)
+        cfg = load_experiment(args.experiment) if args.command in ("assets", "smoke", "train") else _load_from_run(args.run)
         src = source_root(args.legged_src)
         robot_paths(cfg, src)
-        if args.command == "train":
+        if args.command in ("train", "smoke"):
             if args.num_envs:
                 cfg["simulation"]["num_envs"] = args.num_envs
-            if args.max_iterations:
+            if args.command == "train" and args.max_iterations:
                 cfg["agent"]["max_iterations"] = args.max_iterations
         from isaaclab.app import AppLauncher
         launcher = AppLauncher({"headless": args.command != "play" and (
