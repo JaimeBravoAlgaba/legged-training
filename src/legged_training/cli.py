@@ -67,9 +67,20 @@ def doctor():
     try:
         cfg = load_experiment("static_residual_flat")
         src = source_root()
-        robot_paths(cfg, src)
+        paths = robot_paths(cfg, src)
+        sim_path = src / cfg["_robot"]["simulation_repo"] / cfg["_robot"]["mjcf"]
+        if not sim_path.is_file():
+            raise SettingsError(f"Missing physical simulation MJCF: {sim_path}")
         print(f"OK  C++ source root: {src}")
-    except (SettingsError, OSError, ValueError) as exc:
+        if importlib.util.find_spec("legged_runtime") is not None:
+            import legged_runtime
+            control = legged_runtime.BatchControlPipeline(
+                str(paths["urdf"]), str(paths["semantics"]), 1,
+                runtime_config_path=cfg["_paths"]["runtime"])
+            if control.num_envs != 1 or control.dof != 12:
+                raise SettingsError("C++ pybind returned unexpected controller dimensions")
+            print("OK  C++ Static controller: configured, one environment, 12 joints")
+    except (SettingsError, OSError, ValueError, RuntimeError, ImportError) as exc:
         print(f"NO  local C++ sources or YAML: {exc}")
         failures.append("sources/config")
     try:
