@@ -13,3 +13,7 @@ logs/
 *.onnx
 *.pt
 *.pth
+
+# Standalone NiceGUI environment and host state
+.venv-studio/
+.studio/
