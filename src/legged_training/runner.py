@@ -106,8 +106,11 @@ def execute(args, cfg: dict, src: Path):
         if args.command == "finetune":
             original = select_checkpoint(args.from_run, args.checkpoint)
             runner.load(str(original), load_optimizer=False)
+            # RSL-RL load() restores the checkpoint iteration even when it skips
+            # the optimizer. Fine-tuning is a new run, so start at iteration zero.
+            runner.current_learning_iteration = 0
             write_json(run / "finetune_source.json", {"source_checkpoint": str(original),
-                "optimizer_restored": False})
+                "optimizer_restored": False, "new_run_iteration_zero": True})
             print(f"Initializing new run from policy weights: {original}")
         if args.command in ("train", "resume", "finetune"):
             iterations = args.max_iterations or cfg["agent"]["max_iterations"]
