@@ -22,7 +22,7 @@ from .settings import load_yaml, robot_paths, write_json
 from .tasks import register_tasks
 
 
-def make_environment(cfg: dict, src: Path):
+def make_environment(cfg: dict, src: Path, *, interactive: bool = False):
     register_tasks()
     paths = robot_paths(cfg, src)
     usd = prepare_asset(cfg, src)
@@ -34,7 +34,14 @@ def make_environment(cfg: dict, src: Path):
     env_cfg.sim.device = str(sim.get("device", "cuda:0"))
     env_cfg.decimation = int(round(float(sim["physics_hz"]) / float(cfg["policy"]["frequency_hz"])))
     env_cfg.sim.render_interval = env_cfg.decimation
-    env_cfg.episode_length_s = float(sim["episode_length_s"])
+    # Interactive sessions should not auto-reset every 15 seconds.
+    # Safety terminations (fall/tilt/controller fault) still trigger resets.
+    env_cfg.episode_length_s = 3600.0 if interactive else float(sim["episode_length_s"])
+    if interactive:
+        env_cfg.viewer.eye = (1.5, 1.3, 0.8)
+        env_cfg.viewer.lookat = (0.0, 0.0, 0.0)
+        env_cfg.viewer.origin_type = "asset_root"
+        env_cfg.viewer.asset_name = "robot"
     env_cfg.seed = int(cfg["experiment"]["seed"])
     env_cfg.urdf_path = str(paths["urdf"])
     env_cfg.semantics_path = str(paths["semantics"])
@@ -61,7 +68,7 @@ def make_environment(cfg: dict, src: Path):
     return gym.make(TASK_ID, cfg=env_cfg)
 
 
-def execute(args, cfg: dict, src: Path):
+def execute(args, cfg: dict, src: Path, *, app=None):
     if args.command in ("train", "smoke", "finetune"):
         run = initialize_run(cfg, src)
     else:
@@ -70,7 +77,7 @@ def execute(args, cfg: dict, src: Path):
         cfg["simulation"]["num_envs"] = 1
     if os.environ.get("LEGGED_DEBUG_STARTUP") == "1":
         print("[legged-training][startup] constructing Gym environment", flush=True)
-    env = make_environment(cfg, src)
+    env = make_environment(cfg, src, interactive=args.command == "play" and bool(getattr(args, "teleop", None)))
     if os.environ.get("LEGGED_DEBUG_STARTUP") == "1":
         print("[legged-training][startup] Gym environment initialized", flush=True)
     if args.command == "smoke":
@@ -131,6 +138,15 @@ def execute(args, cfg: dict, src: Path):
                 raise ValueError("resume requires a positive iteration count")
             runner.learn(num_learning_iterations=int(iterations), init_at_random_ep_len=True)
             print(f"Run output: {run}")
+        elif args.command == "play" and args.teleop == "keyboard":
+            if app is None:
+                raise RuntimeError("Keyboard teleop requires a running Isaac Sim application")
+            from .teleop import run_keyboard_teleop
+            policy = None if baseline else runner.get_inference_policy(device=wrapped.device)
+            run_keyboard_teleop(
+                wrapped, policy=policy, nominal_only=baseline,
+                app=app, realtime=args.realtime,
+            )
         else:
             nominal = bool(args.nominal_only)
             if nominal and args.command == "evaluate":
