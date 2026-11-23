@@ -18,11 +18,17 @@ def parser():
     sub.add_parser("doctor", help="validate local packages and C++ sources")
     for name in ("assets", "smoke", "train", "finetune", "resume", "evaluate", "play", "export"):
         s = sub.add_parser(name)
+        if name in ("assets", "smoke", "train", "finetune", "play"):
+            s.add_argument("--experiment", default="static_residual_flat",
+                           help="Experiment YAML name (live config when --run omitted)")
+            s.add_argument("--robot", default=None, help="Robot YAML name, e.g. soberano")
+            s.add_argument("--controller", choices=("kinematic", "static", "mpc"), default=None,
+                           help="C++ nominal control mode; chooses robot-specific YAML if available")
+            s.add_argument("--controller-config", default=None,
+                           help="Native controller YAML name/path; must match --controller mode")
         if name == "assets":
-            s.add_argument("--experiment", default="static_residual_flat")
             s.add_argument("--force", action="store_true")
         elif name in ("train", "smoke", "finetune"):
-            s.add_argument("--experiment", default="static_residual_flat")
             s.add_argument("--num-envs", type=int)
             if name in ("train", "finetune"):
                 s.add_argument("--max-iterations", type=int)
@@ -32,7 +38,8 @@ def parser():
             else:
                 s.add_argument("--steps", type=int, default=300)
         else:
-            s.add_argument("--run", required=True, type=Path)
+            s.add_argument("--run", required=name not in ("play",), type=Path,
+                           help="Saved run snapshot (required for RL policy playback)")
             if name in ("evaluate", "play"):
                 s.add_argument("--episodes", type=int, default=5)
                 s.add_argument("--nominal-only", action="store_true")
@@ -140,7 +147,29 @@ def main(argv=None):
             from .export import export_onnx
             export_onnx(args.run, args.checkpoint)
             return 0
-        cfg = load_experiment(args.experiment) if args.command in ("assets", "smoke", "train", "finetune") else _load_from_run(args.run)
+        creating = args.command in ("assets", "smoke", "train", "finetune") or (
+            args.command == "play" and args.run is None
+        )
+        if creating:
+            if args.command == "play" and not args.nominal_only:
+                raise SettingsError(
+                    "play without --run requires --nominal-only. "
+                    "RL playback needs a trained checkpoint and --run."
+                )
+            cfg = load_experiment(
+                args.experiment, robot=args.robot, controller=args.controller,
+                controller_config=args.controller_config,
+            )
+        else:
+            if args.command == "play" and any(
+                getattr(args, field) is not None
+                for field in ("robot", "controller", "controller_config")
+            ):
+                raise SettingsError(
+                    "Cannot override robot/controller of an immutable --run snapshot. "
+                    "For nominal tuning, omit --run and pass --experiment/--robot/--controller."
+                )
+            cfg = _load_from_run(args.run)
         src = source_root(args.legged_src)
         robot_paths(cfg, src)
         if args.command in ("train", "smoke", "finetune"):
