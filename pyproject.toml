@@ -10,13 +10,16 @@ requires-python = ">=3.10,<3.14"
 dependencies = ["numpy>=1.24", "PyYAML>=6.0"]
 
 [project.optional-dependencies]
-test = ["pytest>=7", "ruff>=0.8"]
+test = ["pytest>=7", "ruff>=0.8", "ruamel.yaml>=0.18"]
 soberano = ["xacro"]
+studio = ["nicegui>=2.15,<4", "ruamel.yaml>=0.18", "plotly>=5"]
 
 export = ["onnx>=1.14", "onnxruntime>=1.17"]
 
 [project.scripts]
 legged-train = "legged_training.cli:main"
+legged-studio = "legged_training.studio.main:main"
+legged-studio-cli = "legged_training.studio.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
