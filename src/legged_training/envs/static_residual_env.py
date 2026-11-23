@@ -6,6 +6,7 @@ boundary; observations to actor are restricted to realistic robot signals.
 from __future__ import annotations
 
 import math
+import os
 from collections.abc import Sequence
 
 import torch
@@ -101,20 +102,31 @@ class StaticResidualEnv(DirectRLEnv):
                                        self.num_envs, ACTION_DIM, self.device, cfg.effort_limit_nm)
 
     def _setup_scene(self):
+        trace = os.environ.get("LEGGED_DEBUG_STARTUP") == "1"
+        if trace:
+            print("[legged-training][startup] creating robot articulation", flush=True)
         self.robot = Articulation(self.cfg.robot_cfg)
         friction = float(self.cfg.experiment["scenario"].get("friction", 0.8))
         if not 0.0 < friction <= 5.0:
             raise ValueError("scenario.friction must be in (0,5]")
+        if trace:
+            print("[legged-training][startup] spawning ground plane", flush=True)
         spawn_ground_plane(prim_path="/World/ground", cfg=GroundPlaneCfg(
             physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=friction, dynamic_friction=friction)))
+        if trace:
+            print("[legged-training][startup] cloning environments", flush=True)
         self.scene.clone_environments(copy_from_source=False)
         if self.device == "cpu":
             self.scene.filter_collisions(global_prim_paths=[])
+        if trace:
+            print("[legged-training][startup] registering articulation and contact sensors", flush=True)
         self.scene.articulations["robot"] = self.robot
         self.feet_sensor = ContactSensor(self.cfg.contact_sensor_cfg)
         self.scene.sensors["feet"] = self.feet_sensor
         light = sim_utils.DomeLightCfg(intensity=2000.0, color=(0.75, 0.75, 0.75))
         light.func("/World/Light", light)
+        if trace:
+            print("[legged-training][startup] setup_scene complete", flush=True)
 
     def _sample_commands(self, env_ids):
         if len(env_ids) == 0:
