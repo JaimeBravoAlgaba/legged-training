@@ -90,8 +90,8 @@ def execute(args, cfg: dict, src: Path):
     # RSL-RL 4 changed the observation-group contract; the v1 project pins 2/3.
     import importlib.metadata
     version = importlib.metadata.version("rsl-rl-lib")
-    if int(version.split(".")[0]) >= 4:
-        raise RuntimeError("RSL-RL >=4 requires migration of obs_groups; use RSL-RL 2/3 with Isaac Lab 2.3")
+    if int(version.split(".")[0]) != 3:
+        raise RuntimeError(f"RSL-RL 3.x is required by this integration (found {version}); do not silently use another API")
     torch.manual_seed(train_cfg["seed"])
     torch.cuda.manual_seed_all(train_cfg["seed"])
     device = str(cfg["simulation"].get("device", "cuda:0"))
