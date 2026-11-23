@@ -1,0 +1,178 @@
+"""Persistent SQLite job queue for Isaac Lab commands, detached from UI lifetime."""
+from __future__ import annotations
+
+import json
+import os
+import signal
+import sqlite3
+import subprocess
+import sys
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from legged_training.settings import ROOT
+from .environment import EnvironmentService
+
+
+def _start_ticks(pid: int) -> str | None:
+    try:
+        # stat field 22, account for spaces in process name.
+        rest = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].strip().split()
+        return rest[19]
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+class JobService:
+    TYPES = {"assets", "smoke", "train", "play", "evaluate", "resume"}
+
+    def __init__(self, root: Path = ROOT, environment: EnvironmentService | None = None):
+        self.root = root.resolve()
+        self.env = environment or EnvironmentService(root)
+        self.folder = self.root / "outputs" / "studio_jobs"
+        self.folder.mkdir(parents=True, exist_ok=True)
+        self.db = self.env.state_dir / "jobs.sqlite3"
+        with self._connection() as conn:
+            conn.execute("""CREATE TABLE IF NOT EXISTS jobs (
+                id TEXT PRIMARY KEY, kind TEXT NOT NULL, created TEXT NOT NULL,
+                name TEXT NOT NULL, status TEXT NOT NULL, folder TEXT NOT NULL,
+                argv TEXT NOT NULL, worker_pid INTEGER NOT NULL
+            )""")
+
+    def _connection(self):
+        return sqlite3.connect(self.db, timeout=10)
+
+    def _running_heavy(self) -> bool:
+        return any(self.status(item["id"])["status"] == "running" for item in self.list_all(limit=100))
+
+    def start(self, kind: str, *, experiment_path: Path | None = None,
+              run_path: Path | None = None, name: str = "Experiment",
+              steps: int = 100, episodes: int = 3, iterations: int | None = None,
+              nominal_only: bool = False, teleop: bool = False,
+              livestream: bool = False) -> str:
+        if kind not in self.TYPES:
+            raise ValueError("Unsupported job type")
+        python = self.env.isaac_python()
+        if python is None:
+            raise ValueError("Configure the Isaac Lab Python interpreter in Installation")
+        if self._running_heavy():
+            raise ValueError("A GPU job is already running; stop it before launching another")
+        argv = [str(python), "-m", "legged_training.cli", kind]
+        if kind in {"evaluate", "resume"} or (kind == "play" and run_path is not None):
+            if run_path is None:
+                raise ValueError(f"{kind} requires a saved run folder")
+            run = Path(run_path).resolve()
+            if not run.is_relative_to((self.root / "outputs").resolve()) or not (run / "experiment.json").is_file():
+                raise ValueError("Run must be a valid existing output snapshot")
+            argv += ["--run", str(run)]
+        else:
+            if experiment_path is None:
+                raise ValueError(f"{kind} requires an experiment configuration")
+            exp = Path(experiment_path).resolve()
+            if not exp.is_relative_to((self.root / "outputs" / "studio_specs").resolve()) or not exp.is_file():
+                raise ValueError("Experiment must be a frozen Studio configuration")
+            argv += ["--experiment", str(exp)]
+        if kind == "smoke":
+            argv += ["--num-envs", "1", "--steps", str(max(1, min(int(steps), 10000)))]
+        if kind == "train" and iterations is not None:
+            argv += ["--max-iterations", str(max(1, min(int(iterations), 1000000)))]
+        if kind == "play":
+            if nominal_only:
+                argv.append("--nominal-only")
+            if teleop:
+                argv += ["--teleop", "keyboard"]
+        if kind == "evaluate":
+            argv += ["--episodes", str(max(1, min(int(episodes), 10000)))]
+            if nominal_only:
+                argv.append("--nominal-only")
+        if kind == "resume" and iterations is not None:
+            argv += ["--max-iterations", str(max(1, min(int(iterations), 1000000)))]
+        job_id = uuid.uuid4().hex[:16]
+        folder = self.folder / job_id
+        folder.mkdir(parents=True, exist_ok=False)
+        env = dict(os.environ)
+        env["LEGGED_SRC"] = str(self.env.cpp_sources())
+        env["PYTHONUNBUFFERED"] = "1"
+        env["PATH"] = str(python.parent) + os.pathsep + env.get("PATH", "")
+        if livestream and kind == "play":
+            env.update({"LIVESTREAM": "2", "ENABLE_CAMERAS": "1"})
+        spec = {"argv": argv, "cwd": str(self.root), "env": {
+            key: env[key] for key in ("LEGGED_SRC", "PYTHONUNBUFFERED", "PATH")
+        }}
+        if livestream and kind == "play":
+            spec["env"].update({"LIVESTREAM": "2", "ENABLE_CAMERAS": "1"})
+        (folder / "spec.json").write_text(json.dumps(spec, indent=2) + "\n")
+        process = subprocess.Popen(
+            [sys.executable, "-m", "legged_training.studio.worker", str(folder)],
+            cwd=self.root, start_new_session=True, stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        with self._connection() as conn:
+            conn.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?)", (
+                job_id, kind, datetime.now(timezone.utc).isoformat(),
+                name[:200], "running", str(folder), json.dumps(argv), process.pid,
+            ))
+        return job_id
+
+    def list_all(self, limit: int = 50) -> list[dict]:
+        with self._connection() as conn:
+            conn.row_factory = sqlite3.Row
+            return [dict(x) for x in conn.execute(
+                "SELECT * FROM jobs ORDER BY created DESC LIMIT ?", (min(limit, 500),)
+            )]
+
+    def status(self, job_id: str) -> dict:
+        with self._connection() as conn:
+            conn.row_factory = sqlite3.Row
+            row = conn.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
+        if row is None:
+            raise ValueError("Unknown job")
+        data = dict(row)
+        folder = Path(data["folder"])
+        end = folder / "exit.json"
+        cancelled = folder / "cancelled"
+        if end.is_file():
+            result = json.loads(end.read_text())
+            state = "completed" if result.get("returncode") == 0 else "failed"
+        elif cancelled.exists():
+            state = "cancelled"
+        else:
+            worker = folder / "worker.json"
+            if worker.is_file():
+                marker = json.loads(worker.read_text())
+                state = ("running" if marker.get("pid") == data["worker_pid"]
+                         and marker.get("start_ticks") == _start_ticks(data["worker_pid"])
+                         else "interrupted")
+            else:
+                state = "starting" if _start_ticks(data["worker_pid"]) is not None else "interrupted"
+        if state != data["status"]:
+            with self._connection() as conn:
+                conn.execute("UPDATE jobs SET status=? WHERE id=?", (state, job_id))
+        data["status"] = state
+        data["logfile"] = str(folder / "output.log")
+        return data
+
+    def tail(self, job_id: str, *, limit: int = 16000) -> str:
+        path = Path(self.status(job_id)["logfile"])
+        if not path.is_file():
+            return "(Waiting for process output...)"
+        with path.open("rb") as stream:
+            stream.seek(0, os.SEEK_END)
+            stream.seek(max(0, stream.tell() - min(limit, 100000)))
+            return stream.read().decode("utf-8", errors="replace")
+
+    def stop(self, job_id: str) -> None:
+        item = self.status(job_id)
+        if item["status"] not in {"starting", "running"}:
+            raise ValueError("Job is no longer running")
+        marker = Path(item["folder"]) / "worker.json"
+        if marker.exists():
+            meta = json.loads(marker.read_text())
+            if meta.get("pid") != item["worker_pid"] or meta.get("start_ticks") != _start_ticks(item["worker_pid"]):
+                raise ValueError("Worker identity mismatch; refusing to signal")
+        else:
+            if _start_ticks(item["worker_pid"]) is None:
+                raise ValueError("Worker no longer exists")
+        (Path(item["folder"]) / "cancelled").touch()
+        os.killpg(item["worker_pid"], signal.SIGTERM)
