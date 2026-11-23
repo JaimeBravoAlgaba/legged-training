@@ -217,6 +217,94 @@ observation contract; `resume` does **not** automatically pick up later
 changes to the default experiment YAML. Headless evaluation does not
 require an X server or open a window.
 
+### 5. Graphical play and keyboard teleoperation (one robot)
+
+The default `play` command is **policy playback**, not teleoperation.
+Use `--teleop keyboard` to override the scenario's random commands with
+manual body-frame **(vx, vy, wz)** references. The trained joint-residual
+policy is optional; the nominal C++ Static controller remains unchanged.
+The teleop loop does not change the training or evaluation command source.
+
+**Recommended first test: nominal Static, no RL residual.**
+
+```bash
+conda activate isaaclab
+export LEGGED_SRC="$HOME/isaac_ws/legged_ws/src"
+cd ~/isaac_ws/legged-training
+RUN=$(ls -td outputs/static_residual_flat_*/ | while read -r run; do
+  [[ -f "${run}/model_9.pt" ]] && { echo "$run"; break; }
+done)
+
+# If running on imperial with a real desktop session/monitor:
+legged-train play --run "$RUN" --nominal-only --teleop keyboard
+
+# Apply the policy saved by PPO *in addition* to Static:
+legged-train play --run "$RUN" --checkpoint latest --teleop keyboard
+```
+
+`RUN` must point to a **training run** that contains `model_*.pt`;
+the nominal-only path also accepts any valid run snapshot. A convenient
+alternative is to set `RUN=outputs/<your-actual-training-run>`.
+Teleoperation runs **one environment**, with a one-hour simulation-time
+episode timeout (automatic fall/tilt/controller-failure resets are retained).
+The camera initially follows the robot's articulation root.
+
+**Controls** (click/focus the Isaac viewport or the streamed client first):
+
+| Key | Command |
+| --- | --- |
+| **↑ / ↓** (or NumPad 8/2) | Forward / reverse (body X) |
+| **← / →** (or NumPad 4/6) | Left / right (body Y, positive left) |
+| **Z / X** (or NumPad 7/9) | Yaw counterclockwise / clockwise |
+| **L** | Zero all motion commands |
+| **R** | Reset robot and zero motion |
+| **K** | Quit teleoperation |
+| **Ctrl+C** in launching terminal | Exit |
+
+The keyboard is Isaac Lab's native `Se2Keyboard`. Pressing a movement key
+sets the corresponding command only **while it is held**; release returns
+that axis to zero. Nominal key speeds are clamped to this run's scenario:
+`vx=±0.15 m/s`, `vy=±0.08 m/s`, `wz=±0.25 rad/s`.
+The C++ motion-command filter still applies its normal rate limits.
+The loop prints measured/commanded twist telemetry every 50 steps,
+approximately once per simulated second.
+
+#### Remote desktop via SSH: WebRTC livestream (recommended)
+
+An SSH terminal alone **does not display a graphical viewport**. On
+`imperial`, enable **private-network streaming** using Isaac Lab 2.3.x
+`AppLauncher`:
+
+```bash
+# Run on imperial over SSH (not on the laptop):
+conda activate isaaclab
+export LEGGED_SRC="$HOME/isaac_ws/legged_ws/src"
+cd ~/isaac_ws/legged-training
+RUN=outputs/static_residual_flat_20261123T094849Z
+
+LIVESTREAM=2 ENABLE_CAMERAS=1 legged-train play \
+  --run "$RUN" --nominal-only --teleop keyboard
+```
+
+On the **laptop**, install/open the official
+[Isaac Sim WebRTC Streaming Client](https://docs.isaacsim.omniverse.nvidia.com/5.1.0/installation/manual_livestream_clients.html).
+Connect to **imperial's LAN/VPN IP** (not `127.0.0.1`).
+In a trusted private network, the host must allow **TCP 49100** (signaling)
+and **UDP 47998** (stream), and the client must be able to reach both.
+The streamed viewport delivers keyboard input to the running simulation.
+Only one client can connect to each Isaac Sim instance.
+
+NVIDIA streaming endpoints should not be exposed openly to the public
+Internet; use a trusted LAN/VPN and appropriate firewall rules.
+Ordinary SSH port forwarding is insufficient for WebRTC media over UDP.
+This workflow has been integrated against the Isaac Lab 2.3.2 APIs but
+**requires an end-to-end graphical/WebRTC test on your workstation**.
+
+If a local display is available but you launched a shell via SSH,
+use a local terminal in that desktop session, not bare SSH without
+`DISPLAY`. For local GUI play do not set `HEADLESS=1`, `LIVESTREAM=2`,
+or `--headless`. For remote play, use the streaming command above.
+
 ### Validation status (2026-11-23)
 
 Validated on `imperial` (Ubuntu 22.04, RTX 4070) using Conda `isaaclab`
