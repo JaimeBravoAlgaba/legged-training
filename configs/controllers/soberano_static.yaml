@@ -1,0 +1,41 @@
+# Soberano physical parameters from robots/soberano/xacro/const.xacro.
+# Initial control gains are conservative starting values, NOT validated in Isaac.
+scheduler:
+  estimator_hz: 200
+  locomotion_hz: 50
+  controller_hz: 200
+  residual_hz: 50
+controller:
+  mode: hybrid_pd
+  kp: 20.0
+  kd: 1.0
+locomotion:
+  control_mode: static
+  base_height: 0.35
+  ground_z_O: 0.020
+  contact_feedback: false
+  pause_when_idle: true
+  base_controller:
+    lookahead_s: 0.12
+    velocity_gain: 0.0
+    yaw_gain: 0.0
+  phase_offsets:
+    front_left: 0.0
+    front_right: 0.5
+    rear_left: 0.5
+    rear_right: 0.0
+  period: 0.6
+  duty: 0.75
+  swing_height: 0.06
+  stance_controller:
+    # 6.921 trunk + 4*(0.678 hip + 1.152 thigh + 0.154 calf + 0.06 foot)
+    # + 0.001 IMU = 15.098 kg, per canonical Soberano Xacro.
+    mass_kg: 15.098
+safety:
+  allow_residual: true
+  max_state_age_s: 0.05
+  max_reference_age_s: 0.05
+  nominal_timeout_s: 0.15
+  residual_max_q: 0.1
+  residual_max_dq: 0.0
+  residual_max_tau: 0.0
