@@ -22,7 +22,7 @@ The C++ binding supports a batch of independent environments with simulator time
 
 ## Supported versions
 
-Code targets **Isaac Lab 2.3.x** `DirectRLEnv` and `RslRlVecEnvWrapper`. Isaac Lab 3.x may require API migration; do not assume cross-version compatibility. Run `legged-train doctor` first. The repo has no vendored Isaac Lab distribution.
+Code targets **Isaac Lab 2.3.x with RSL-RL 3.x** (`DirectRLEnv`, `RslRlVecEnvWrapper`, and RSL-RL 3's observation-group API). Versions outside that range are rejected or warned about. Isaac Lab 3.x requires API migration; do not assume cross-version compatibility. Run `legged-train doctor` first. The repo has no vendored Isaac Lab distribution.
 
 ## Installation
 
@@ -59,7 +59,7 @@ legged-train train --experiment static_residual_flat --max-iterations 100
 legged-train train --experiment static_residual_flat --num-envs 64
 ```
 
-The C++ kinematic model comes from `legged-robot-description-cpp/robots/quadruped/robot.urdf`. This illustrative URDF has no inertial or collision tags, so **physics must come from** `legged-platform-cpp/models/illustrative_quadruped.xml`. `assets` strips its world-only decorations and converts the physically specified MJCF into a cached USD with Isaac Lab's `MjcfConverter`. Both sources remain owned by their original C++ repositories; no divergent hand-maintained robot model is copied.
+The C++ kinematic model comes from `legged-robot-description-cpp/robots/quadruped/robot.urdf`. This illustrative URDF has no inertial or collision tags, so **physics must come from** `legged-platform-cpp/models/illustrative_quadruped.xml`. `assets` strips its world-only decorations and converts the physically parameterized MJCF into a cached USD with Isaac Lab's `MjcfConverter`. Both sources remain owned by their original C++ repositories; no divergent hand-maintained robot model is copied.
 
 For a saved run `outputs/static_residual_flat_YYYYMMDDTHHMMSSZ/`:
 
