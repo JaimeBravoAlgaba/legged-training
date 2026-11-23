@@ -3,6 +3,9 @@ seed: 42
 num_steps_per_env: 24
 save_interval: 50
 empirical_normalization: false
+obs_groups:
+  policy: [policy]
+  critic: [policy]
 policy:
   class_name: ActorCritic
   init_noise_std: 1.0
