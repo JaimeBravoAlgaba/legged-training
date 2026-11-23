@@ -46,6 +46,14 @@ def make_environment(cfg: dict, src: Path):
     env_cfg.foot_radius_m = float(r["foot_radius_m"])
     env_cfg.effort_limit_nm = float(r["effort_limit_nm"])
     env_cfg.robot_cfg.spawn.usd_path = str(usd)
+    # Isaac Sim 5.1 may mark /worldBody and the real base link as separate
+    # articulation roots in MJCF-derived USD. Select the actual robot root,
+    # relative to the USD prim_path, rather than searching ambiguously.
+    root = r.get("articulation_root_prim_path")
+    if root is not None:
+        if not isinstance(root, str) or not root.startswith("/"):
+            raise ValueError("robot.articulation_root_prim_path must be an absolute relative-USD path")
+        env_cfg.robot_cfg.articulation_root_prim_path = root
     env_cfg.robot_cfg.init_state.pos = (0.0, 0.0, env_cfg.base_height_m)
     for part, angle in r["initial_joint_angles"].items():
         env_cfg.robot_cfg.init_state.joint_pos[f".*_{part}_joint"] = float(angle)
