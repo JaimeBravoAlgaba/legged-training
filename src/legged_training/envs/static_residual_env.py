@@ -24,7 +24,7 @@ from isaaclab.utils.math import euler_xyz_from_quat, quat_rotate, quat_rotate_in
 
 from legged_training.contracts import ACTION_DIM, OBSERVATION_DIM, canonical_joint_names, reorder_indices
 from legged_training.cpp_adapter import CppBatchAdapter
-from legged_training.foot_frames import foot_frame
+from legged_training.foot_frames import foot_frame, foot_rigid_prim_paths
 
 
 @configclass
@@ -52,9 +52,9 @@ class StaticResidualEnvCfg(DirectRLEnvCfg):
             joint_names_expr=[".*"], effort_limit=30.0, stiffness=0.0, damping=0.0,
         )},
     )
-    contact_sensor_cfg: ContactSensorCfg = ContactSensorCfg(
-        prim_path="/World/envs/env_.*/Robot/.*", update_period=0.0, history_length=1,
-    )
+    # Contact sensors are instantiated individually after the USD import:
+    # MJCF body prims are nested, so a single /Robot/.* selector cannot see
+    # all four feet. See _setup_scene() for USD hierarchy introspection.
     # Dynamically set from validated legged-training YAML before construction.
     experiment: dict = {}
     urdf_path: str = ""
@@ -84,10 +84,13 @@ class StaticResidualEnv(DirectRLEnv):
         # Resolve each semantic URDF foot frame from the actual Isaac body list.
         self._foot_frames = [foot_frame(cfg.urdf_path, name, list(self.robot.body_names))
                              for name in cfg.foot_body_names]
-        self._sensor_foot_ids = [
-            list(self.feet_sensor.body_names).index(parent)
-            for _, _, parent in self._foot_frames
-        ]
+        # Foot sensor order follows cfg.foot_body_names, independent of USD order.
+        for tip, sensor, (_, _, parent) in zip(cfg.foot_body_names, self.foot_sensors, self._foot_frames):
+            if sensor.num_bodies != 1 or list(sensor.body_names) != [parent]:
+                raise RuntimeError(
+                    f"Foot {tip}: expected one contact body {parent}, "
+                    f"found {list(sensor.body_names)}"
+                )
         self._foot_offsets = [
             torch.tensor(offset, device=self.device, dtype=self.robot.data.body_pos_w.dtype)
             for _, offset, _ in self._foot_frames
@@ -115,7 +118,40 @@ class StaticResidualEnv(DirectRLEnv):
             print("[legged-training][startup] spawning ground plane", flush=True)
         spawn_ground_plane(prim_path="/World/ground", cfg=GroundPlaneCfg(
             physics_material=sim_utils.RigidBodyMaterialCfg(static_friction=friction, dynamic_friction=friction)))
+        # Isaac Sim's MJCF importer nests articulated bodies several USD
+        # levels below Robot. ContactSensor's regex can match only sibling
+        # rigid bodies under one parent, not the entire descendant subtree.
+        # Resolve four exact rigid-body paths and create one sensor per foot.
+        from pxr import PhysxSchema, Usd, UsdPhysics
+        from isaaclab.sim.utils import get_current_stage
+
+        stage = get_current_stage()
+        source_env = self.scene.env_prim_paths[0]
+        source_robot = stage.GetPrimAtPath(source_env + "/Robot")
+        if not source_robot.IsValid():
+            raise RuntimeError(f"USD robot prim is missing: {source_env}/Robot")
+        rigid_paths = [
+            str(prim.GetPath())
+            for prim in Usd.PrimRange(source_robot)
+            if prim.HasAPI(UsdPhysics.RigidBodyAPI)
+        ]
+        try:
+            contact_paths = foot_rigid_prim_paths(
+                self.cfg.urdf_path, self.cfg.foot_body_names, rigid_paths
+            )
+        except ValueError as exc:
+            raise RuntimeError(
+                f"Cannot resolve semantic foot rigid bodies from MJCF USD: {exc}; "
+                f"available rigid bodies: {rigid_paths}"
+            ) from exc
+        # Apply the reporter API on the original scene before cloning, so all
+        # environments inherit it regardless of the USD importer defaults.
+        for path in contact_paths:
+            rigid_prim = stage.GetPrimAtPath(path)
+            if not rigid_prim.HasAPI(PhysxSchema.PhysxContactReportAPI):
+                PhysxSchema.PhysxContactReportAPI.Apply(rigid_prim)
         if trace:
+            print(f"[legged-training][startup] foot contact bodies: {contact_paths}", flush=True)
             print("[legged-training][startup] cloning environments", flush=True)
         self.scene.clone_environments(copy_from_source=False)
         if self.device == "cpu":
@@ -123,8 +159,16 @@ class StaticResidualEnv(DirectRLEnv):
         if trace:
             print("[legged-training][startup] registering articulation and contact sensors", flush=True)
         self.scene.articulations["robot"] = self.robot
-        self.feet_sensor = ContactSensor(self.cfg.contact_sensor_cfg)
-        self.scene.sensors["feet"] = self.feet_sensor
+        self.foot_sensors = []
+        for tip, path in zip(self.cfg.foot_body_names, contact_paths):
+            if not path.startswith(source_env + "/"):
+                raise RuntimeError(f"Foot contact prim outside source environment: {path}")
+            pattern = self.scene.env_regex_ns + path[len(source_env):]
+            sensor = ContactSensor(ContactSensorCfg(
+                prim_path=pattern, update_period=0.0, history_length=1,
+            ))
+            self.foot_sensors.append(sensor)
+            self.scene.sensors[f"foot_{tip}"] = sensor
         light = sim_utils.DomeLightCfg(intensity=2000.0, color=(0.75, 0.75, 0.75))
         light.func("/World/Light", light)
         if trace:
@@ -163,7 +207,9 @@ class StaticResidualEnv(DirectRLEnv):
                         offset.unsqueeze(0).expand(self.num_envs, -1))
             for (body_id, _, _), offset in zip(self._foot_frames, self._foot_offsets)
         ], dim=1)
-        forces = self.feet_sensor.data.net_forces_w[:, self._sensor_foot_ids, :]
+        forces = torch.stack(
+            [sensor.data.net_forces_w[:, 0, :] for sensor in self.foot_sensors], dim=1
+        )
         threshold = float(self.cfg.experiment["scenario"]["contact_force_threshold_n"])
         contacts = (torch.linalg.vector_norm(forces, dim=-1) > threshold).float()
         cmd = torch.cat((
