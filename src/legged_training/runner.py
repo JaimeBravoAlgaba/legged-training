@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 
 import gymnasium as gym
@@ -52,7 +53,7 @@ def make_environment(cfg: dict, src: Path):
 
 
 def execute(args, cfg: dict, src: Path):
-    if args.command in ("train", "smoke"):
+    if args.command in ("train", "smoke", "finetune"):
         run = initialize_run(cfg, src)
     else:
         run = Path(args.run).resolve()
@@ -102,7 +103,13 @@ def execute(args, cfg: dict, src: Path):
             checkpoint = select_checkpoint(run, args.checkpoint)
             runner.load(str(checkpoint))
             print(f"Loaded checkpoint: {checkpoint}")
-        if args.command in ("train", "resume"):
+        if args.command == "finetune":
+            original = select_checkpoint(args.from_run, args.checkpoint)
+            runner.load(str(original), load_optimizer=False)
+            write_json(run / "finetune_source.json", {"source_checkpoint": str(original),
+                "optimizer_restored": False})
+            print(f"Initializing new run from policy weights: {original}")
+        if args.command in ("train", "resume", "finetune"):
             iterations = args.max_iterations or cfg["agent"]["max_iterations"]
             if args.command == "resume" and iterations <= 0:
                 raise ValueError("resume requires a positive iteration count")
@@ -119,7 +126,10 @@ def execute(args, cfg: dict, src: Path):
             reward_sum = 0.0
             steps = 0
             fallen = 0
-            last_error = []
+            from isaaclab.utils.math import quat_rotate_inverse
+            sums = {"vx_abs_error": 0.0, "vy_abs_error": 0.0, "wz_abs_error": 0.0,
+                    "tilt_rms_rad": 0.0, "height_abs_error_m": 0.0,
+                    "cpp_batch_ms": 0.0, "gpu_to_cpu_ms": 0.0, "cpu_to_gpu_ms": 0.0}
             max_steps = max(100, int(args.episodes * float(cfg["simulation"]["episode_length_s"]) /
                                      (env.unwrapped.step_dt) * 3))
             with torch.inference_mode():
@@ -128,14 +138,29 @@ def execute(args, cfg: dict, src: Path):
                     observations, rewards, dones, infos = wrapped.step(actions)
                     reward_sum += float(rewards.float().mean().item())
                     steps += 1
-                    term = env.unwrapped.reset_terminated
-                    timeouts = env.unwrapped.reset_time_outs
+                    u = env.unwrapped
+                    d = u.robot.data
+                    lin_b = quat_rotate_inverse(d.root_quat_w, d.root_lin_vel_w)
+                    ang_b = quat_rotate_inverse(d.root_quat_w, d.root_ang_vel_w)
+                    sums["vx_abs_error"] += float(torch.abs(lin_b[:, 0] - u._commands[:, 0]).mean().item())
+                    sums["vy_abs_error"] += float(torch.abs(lin_b[:, 1] - u._commands[:, 1]).mean().item())
+                    sums["wz_abs_error"] += float(torch.abs(ang_b[:, 2] - u._commands[:, 2]).mean().item())
+                    tilt = torch.acos(torch.clamp(-d.projected_gravity_b[:, 2], -1., 1.))
+                    sums["tilt_rms_rad"] += float(torch.square(tilt).mean().item())
+                    height_err = torch.abs(d.root_pos_w[:, 2] - u.scene.env_origins[:, 2] - u.cfg.base_height_m)
+                    sums["height_abs_error_m"] += float(height_err.mean().item())
+                    timing = u.adapter.last_timing
+                    for key in ("cpp_batch", "gpu_to_cpu", "cpu_to_gpu"):
+                        sums[key + "_ms"] += float(timing.get(key + "_s", 0.)) * 1e3
+                    term = u.reset_terminated
                     fallen += int(term.sum().item())
                     finished += int(dones.sum().item())
                     if steps % 100 == 0:
                         print(f"evaluation step={steps} finished={finished} mean_step_reward={reward_sum/steps:.3f}")
+            metrics = {key: val / max(steps, 1) for key, val in sums.items()}
+            metrics["tilt_rms_rad"] = math.sqrt(metrics["tilt_rms_rad"])
             result = {"episodes_finished": finished, "terminated": fallen,
-                      "steps": steps, "mean_step_reward": reward_sum / max(steps, 1),
+                      "metrics": metrics, "steps": steps, "mean_step_reward": reward_sum / max(steps, 1),
                       "nominal_only": nominal, "checkpoint": None if checkpoint is None else str(checkpoint)}
             if args.command == "evaluate":
                 suffix = "nominal" if nominal else "policy"
