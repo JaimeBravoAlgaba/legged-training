@@ -12,6 +12,7 @@ NAV = [
     ("/configurations", "folder_open", "Configuraciones"),
     ("/experiments", "science", "Experimentos"),
     ("/runs", "monitor_heart", "Ejecuciones"),
+    ("/results", "analytics", "Resultados"),
     ("/git", "account_tree", "Git"),
     ("/settings", "settings", "Ajustes"),
 ]
