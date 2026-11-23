@@ -20,7 +20,7 @@ from isaaclab.sensors import ContactSensor, ContactSensorCfg
 from isaaclab.sim import SimulationCfg
 from isaaclab.sim.spawners.from_files import GroundPlaneCfg, spawn_ground_plane
 from isaaclab.utils import configclass
-from isaaclab.utils.math import euler_xyz_from_quat, quat_rotate, quat_rotate_inverse
+from isaaclab.utils.math import euler_xyz_from_quat, quat_apply, quat_apply_inverse
 
 from legged_training.contracts import ACTION_DIM, OBSERVATION_DIM, canonical_joint_names, reorder_indices
 from legged_training.cpp_adapter import CppBatchAdapter
@@ -203,7 +203,7 @@ class StaticResidualEnv(DirectRLEnv):
         base_ang_vel = data.root_ang_vel_w
         feet = torch.stack([
             data.body_pos_w[:, body_id, :] +
-            quat_rotate(data.body_quat_w[:, body_id, :],
+            quat_apply(data.body_quat_w[:, body_id, :],
                         offset.unsqueeze(0).expand(self.num_envs, -1))
             for (body_id, _, _), offset in zip(self._foot_frames, self._foot_offsets)
         ], dim=1)
@@ -239,8 +239,8 @@ class StaticResidualEnv(DirectRLEnv):
     def _get_observations(self) -> dict:
         data = self.robot.data
         quat = data.root_quat_w
-        base_v_b = quat_rotate_inverse(quat, data.root_lin_vel_w)
-        base_w_b = quat_rotate_inverse(quat, data.root_ang_vel_w)
+        base_v_b = quat_apply_inverse(quat, data.root_lin_vel_w)
+        base_w_b = quat_apply_inverse(quat, data.root_ang_vel_w)
         gravity_b = data.projected_gravity_b
         q, dq, _, _, _, _, _, contacts, _ = self._state_tensors()
         obs = torch.cat((
@@ -253,8 +253,8 @@ class StaticResidualEnv(DirectRLEnv):
 
     def _get_rewards(self) -> torch.Tensor:
         d = self.robot.data
-        vel_b = quat_rotate_inverse(d.root_quat_w, d.root_lin_vel_w)
-        ang_b = quat_rotate_inverse(d.root_quat_w, d.root_ang_vel_w)
+        vel_b = quat_apply_inverse(d.root_quat_w, d.root_lin_vel_w)
+        ang_b = quat_apply_inverse(d.root_quat_w, d.root_ang_vel_w)
         w = self.cfg.experiment["rewards"]
         tracking_xy = torch.exp(-torch.sum(torch.square(self._commands[:, :2] - vel_b[:, :2]), dim=1) / 0.25)
         tracking_yaw = torch.exp(-torch.square(self._commands[:, 2] - ang_b[:, 2]) / 0.25)
