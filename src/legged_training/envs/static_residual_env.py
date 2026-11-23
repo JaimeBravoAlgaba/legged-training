@@ -37,7 +37,9 @@ class StaticResidualEnvCfg(DirectRLEnvCfg):
     sim: SimulationCfg = SimulationCfg(dt=1.0 / 200, render_interval=decimation)
     scene: InteractiveSceneCfg = InteractiveSceneCfg(num_envs=32, env_spacing=3.0, replicate_physics=True)
     robot_cfg: ArticulationCfg = ArticulationCfg(
-        prim_path="{ENV_REGEX_NS}/Robot",
+        # DirectRLEnv instantiates Articulation explicitly; unlike assets owned
+        # by InteractiveSceneCfg, {ENV_REGEX_NS} is not formatted automatically.
+        prim_path="/World/envs/env_.*/Robot",
         spawn=sim_utils.UsdFileCfg(
             usd_path="/tmp/legged-training-asset-required.usd",
             activate_contact_sensors=True,
@@ -51,7 +53,7 @@ class StaticResidualEnvCfg(DirectRLEnvCfg):
         )},
     )
     contact_sensor_cfg: ContactSensorCfg = ContactSensorCfg(
-        prim_path="{ENV_REGEX_NS}/Robot/.*", update_period=0.0, history_length=1,
+        prim_path="/World/envs/env_.*/Robot/.*", update_period=0.0, history_length=1,
     )
     # Dynamically set from validated legged-training YAML before construction.
     experiment: dict = {}
