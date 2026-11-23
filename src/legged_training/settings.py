@@ -154,7 +154,9 @@ def robot_paths(cfg: dict, src: Path) -> dict[str, Path]:
     robot = cfg["_robot"]
     repo = src / robot["description_repo"]
     paths = {k: (repo / robot[k]).resolve() for k in ("urdf", "semantics")}
-    if not paths["urdf"].is_file() and robot.get("xacro"):
+    if robot.get("xacro"):
+        # The canonical Xacro wins over any old generated URDF checkout:
+        # hashes ensure edits to source macros produce a fresh cached model.
         from .robot_sources import xacro_urdf
 
         paths["urdf"] = xacro_urdf(robot, src)
