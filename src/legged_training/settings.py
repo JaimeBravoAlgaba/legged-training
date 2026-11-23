@@ -104,12 +104,16 @@ def load_experiment(name: str, root: Path = ROOT, *,
     if int(cfg["experiment"]["seed"]) < 0:
         raise SettingsError("seed must be nonnegative")
     # Scenario files are independent of the experiment. Inline keys override defaults.
-    scenario = load_yaml(resolve_config("scenarios", cfg["scenario"]["name"], root))
+    scenario_file = resolve_config("scenarios", cfg["scenario"].get("config", cfg["scenario"]["name"]), root)
+    scenario = load_yaml(scenario_file)
     if scenario.get("name") != cfg["scenario"]["name"]:
         raise SettingsError("Scenario YAML name mismatch")
     scenario.update(cfg["scenario"])
     cfg["scenario"] = scenario
-    robot = load_yaml(resolve_config("robots", cfg["robot"]["name"], root))
+    robot_file = resolve_config("robots", cfg["robot"].get("config", cfg["robot"]["name"]), root)
+    robot = load_yaml(robot_file)
+    if robot.get("name") != cfg["robot"]["name"]:
+        raise SettingsError("Experiment robot.name does not match selected robot YAML")
     native = load_yaml(resolve_config("controllers", cfg["controller"]["config"], root))
     if native.get("locomotion", {}).get("control_mode") != cfg["controller"]["mode"]:
         raise SettingsError("experiment controller.mode does not match native runtime locomotion.control_mode")
@@ -129,10 +133,10 @@ def load_experiment(name: str, root: Path = ROOT, *,
         raise SettingsError("action scale must be <= runtime residual_max_q and both positive")
     cfg["_paths"] = {
         "experiment": str(source),
-        "robot": str(resolve_config("robots", cfg["robot"]["name"], root)),
+        "robot": str(robot_file),
         "runtime": str(resolve_config("controllers", cfg["controller"]["config"], root)),
         "agent": str(resolve_config("agents", cfg["agent"]["config"], root)),
-        "scenario": str(resolve_config("scenarios", cfg["scenario"]["name"], root)),
+        "scenario": str(scenario_file),
     }
     cfg["_robot"] = robot
     return cfg
