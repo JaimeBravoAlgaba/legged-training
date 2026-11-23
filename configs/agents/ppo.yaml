@@ -1,4 +1,4 @@
-# RSL-RL OnPolicyRunner configuration. Edit to match pinned RSL-RL version.
+# RSL-RL 3.x OnPolicyRunner configuration (Isaac Lab 2.3.x).
 seed: 42
 num_steps_per_env: 24
 save_interval: 50
