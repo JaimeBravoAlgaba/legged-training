@@ -69,6 +69,19 @@ def doctor():
     except (SettingsError, OSError, ValueError) as exc:
         print(f"NO  local C++ sources or YAML: {exc}")
         failures.append("sources/config")
+    try:
+        version = meta.version("rsl-rl-lib")
+        if int(version.split(".")[0]) >= 4:
+            failures.append("rsl-rl-lib incompatible v4")
+            print("NO  RSL-RL >=4: this project currently targets RSL-RL 2/3")
+    except (meta.PackageNotFoundError, ValueError):
+        pass
+    try:
+        version = meta.version("isaaclab")
+        if not version.startswith("2.3."):
+            print(f"WARNING: Isaac Lab {version} not validated (expected 2.3.x)")
+    except meta.PackageNotFoundError:
+        pass
     if failures:
         print("Missing checks:", ", ".join(failures))
         return 1
