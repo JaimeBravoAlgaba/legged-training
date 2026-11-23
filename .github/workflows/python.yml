@@ -38,7 +38,7 @@ jobs:
             sleep 0.25
           done
           if [[ "$ok" != 1 ]]; then cat /tmp/studio.log; exit 1; fi
-          for route in / /robots /configurations /controllers /environments /experiments /runs /git /installation /settings; do
+          for route in / /robots /configurations /controllers /environments /experiments /runs /results /git /installation /settings; do
             echo "Checking $route"
             if ! curl --fail --silent --show-error "http://127.0.0.1:8765$route" -o /dev/null; then
               cat /tmp/studio.log
