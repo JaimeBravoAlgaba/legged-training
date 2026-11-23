@@ -1,6 +1,9 @@
 name: illustrative
 description_repo: legged-robot-description-cpp
 asset_format: mjcf
+# Isaac Sim 5.1 MJCF conversion creates both /worldBody and this
+# articulated quadruped root. Select the actual robot explicitly.
+articulation_root_prim_path: /base_link/base_link
 simulation_repo: legged-platform-cpp
 mjcf: models/illustrative_quadruped.xml
 urdf: robots/quadruped/robot.urdf
