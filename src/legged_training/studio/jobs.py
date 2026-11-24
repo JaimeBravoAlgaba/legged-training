@@ -25,7 +25,7 @@ def _start_ticks(pid: int) -> str | None:
 
 
 class JobService:
-    TYPES = {"assets", "smoke", "train", "play", "evaluate", "resume"}
+    TYPES = {"assets", "smoke", "train", "play", "evaluate", "resume", "export"}
 
     def __init__(self, root: Path = ROOT, environment: EnvironmentService | None = None):
         self.root = root.resolve()
@@ -50,7 +50,7 @@ class JobService:
               run_path: Path | None = None, name: str = "Experiment",
               steps: int = 100, episodes: int = 3, iterations: int | None = None,
               nominal_only: bool = False, teleop: bool = False,
-              livestream: bool = False) -> str:
+              livestream: bool = False, checkpoint: str = "latest") -> str:
         if kind not in self.TYPES:
             raise ValueError("Unsupported job type")
         python = self.env.isaac_python()
@@ -59,13 +59,16 @@ class JobService:
         if self._running_heavy():
             raise ValueError("A GPU job is already running; stop it before launching another")
         argv = [str(python), "-m", "legged_training.cli", kind]
-        if kind in {"evaluate", "resume"} or (kind == "play" and run_path is not None):
+        if kind in {"evaluate", "resume", "export"} or (kind == "play" and run_path is not None):
             if run_path is None:
                 raise ValueError(f"{kind} requires a saved run folder")
             run = Path(run_path).resolve()
             if not run.is_relative_to((self.root / "outputs").resolve()) or not (run / "experiment.json").is_file():
                 raise ValueError("Run must be a valid existing output snapshot")
             argv += ["--run", str(run)]
+            if checkpoint != "latest" and not __import__("re").fullmatch(r"model_\d+\.pt", checkpoint):
+                raise ValueError("Invalid checkpoint name")
+            argv += ["--checkpoint", checkpoint]
         else:
             if experiment_path is None:
                 raise ValueError(f"{kind} requires an experiment configuration")
@@ -197,6 +200,14 @@ class JobService:
                 conn.execute("UPDATE jobs SET status=? WHERE id=?", (state, job_id))
         data["status"] = state
         data["logfile"] = str(folder / "output.log")
+        try:
+            linked = json.loads((folder / "run.json").read_text())
+            run = Path(linked["run"]).resolve()
+            if run.is_relative_to((self.root / "outputs").resolve()) and (run / "experiment.json").is_file():
+                data["run"] = str(run)
+                data["training"] = linked
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
         return data
 
     def tail(self, job_id: str, *, limit: int = 16000) -> str:

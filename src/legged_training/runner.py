@@ -77,6 +77,8 @@ def execute(args, cfg: dict, src: Path, *, app=None):
         run = initialize_run(cfg, src)
     else:
         run = Path(args.run).resolve()
+    from .run_link import publish_run
+    publish_run(run, command=args.command)
     if args.command == "play":
         cfg["simulation"]["num_envs"] = 1
     if os.environ.get("LEGGED_DEBUG_STARTUP") == "1":
@@ -111,6 +113,8 @@ def execute(args, cfg: dict, src: Path, *, app=None):
     wrapped = RslRlVecEnvWrapper(env)
     train_cfg = load_yaml(cfg["_paths"]["agent"])
     train_cfg["seed"] = int(cfg["experiment"]["seed"])
+    if args.command in ("train", "resume", "finetune"):
+        train_cfg["logger"] = "tensorboard"
     # RSL-RL 4 changed the observation-group contract; the v1 project pins 2/3.
     import importlib.metadata
     version = importlib.metadata.version("rsl-rl-lib")
@@ -140,6 +144,8 @@ def execute(args, cfg: dict, src: Path, *, app=None):
             iterations = args.max_iterations or cfg["agent"]["max_iterations"]
             if args.command == "resume" and iterations <= 0:
                 raise ValueError("resume requires a positive iteration count")
+            publish_run(run, command=args.command, start_iteration=int(runner.current_learning_iteration),
+                        iterations=int(iterations), transitions_per_iteration=int(train_cfg["num_steps_per_env"]) * int(wrapped.num_envs))
             runner.learn(num_learning_iterations=int(iterations), init_at_random_ep_len=True)
             print(f"Run output: {run}")
         elif args.command == "play" and args.teleop == "keyboard":

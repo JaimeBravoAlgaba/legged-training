@@ -32,6 +32,7 @@ def main():
         try:
             env = dict(os.environ)
             env.update(spec["env"])
+            env["LEGGED_STUDIO_RUN_FILE"] = str(folder / "run.json")
             rc = subprocess.call(
                 spec["argv"], cwd=spec["cwd"], env=env,
                 stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,

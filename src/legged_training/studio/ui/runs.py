@@ -1,87 +1,299 @@
-"""Persistent execution browser and real-time log viewer."""
+"""Unified job and run browser with incremental logs and live scalar plots."""
 from __future__ import annotations
 
+import asyncio
+import csv
+import io
+import json
+from pathlib import Path
+
 from nicegui import ui
+import plotly.graph_objects as go
 
 from legged_training.studio.jobs import JobService
+from legged_training.studio.monitoring import ScalarReader, LogReader, clean_console, existing_runs, checkpoints, smooth, hardware
 from legged_training.studio.ui.layout import shell, notify_error, panel_heading
 
 
 @ui.page("/runs")
-def runs():
-    shell("/runs", "Ejecuciones",
-          "Supervisa trabajos independientes del navegador y revisa los logs y estados persistentes.")
+def runs(job: str = ""):
+    shell("/runs", "Ejecuciones", "Monitorización, resultados, checkpoints y comparación.")
     jobs = JobService()
-    state = {"id": None}
+    records = {}
+    saved = {}
+    readers = {}
+    log_state = {"reader": None, "key": None}
+    current = {"run": None, "series": {}, "item": None}
+    busy = False
+
     with ui.row().classes("w-full items-start gap-4").style("flex-wrap:wrap"):
-        with ui.card().classes("studio-panel").style("width:370px;max-width:100%"):
-            with ui.row().classes("w-full items-center justify-between"):
-                panel_heading("Historial", "Entrenamientos, tests y simulaciones")
-                ui.button(icon="refresh", on_click=lambda: browser.refresh()).props("flat round dense")
-            @ui.refreshable
-            def browser():
-                records = jobs.list_all()
-                if not records:
-                    ui.label("No hay ejecuciones. Crea una desde Experimentos.").classes("studio-muted")
-                for rec in records:
-                    item = jobs.status(rec["id"])
-                    with ui.row().classes("items-center w-full justify-between gap-2"):
-                        with ui.column().classes("gap-0").style("max-width:260px"):
-                            ui.label(item["name"]).classes("text-caption")
-                            ui.label(f"{item['id']}  ·  {item['kind']}").classes("studio-muted text-caption")
-                        ui.button(icon="chevron_right", on_click=lambda id=item["id"]: select(id)).props("flat round dense")
-            browser()
-        with ui.card().classes("studio-panel flex-1").style("min-width:320px"):
-            @ui.refreshable
-            def detail():
-                if state["id"] is None:
-                    ui.label("Selecciona una ejecución para ver su estado y los logs.").classes("studio-muted")
-                    return
-                try:
-                    item = jobs.status(state["id"])
-                except Exception as exc:
-                    notify_error(exc)
-                    return
-                with ui.row().classes("w-full items-center justify-between gap-2"):
-                    panel_heading(item["name"], f"{item['kind']} · {item['id']}")
-                    ui.badge(item["status"].upper(), color=(
-                        "positive" if item["status"] == "completed" else
-                        "negative" if item["status"] in {"failed", "interrupted"} else
-                        "warning" if item["status"] == "cancelled" else "primary"
-                    ))
-                ui.label("Creado: " + item["created"]).classes("studio-muted text-caption")
-                if item["status"] in {"starting", "running"}:
-                    with ui.dialog() as confirm, ui.card().classes("studio-panel"):
-                        ui.label("¿Detener este trabajo y su simulación?").classes("text-subtitle1")
-                        ui.label("Se enviará SIGTERM al grupo de procesos de Isaac Lab.")
-                        with ui.row():
-                            ui.button("Cancelar", on_click=confirm.close).props("flat")
-                            def stop():
-                                try:
-                                    jobs.stop(item["id"])
-                                    confirm.close()
-                                    detail.refresh()
-                                    browser.refresh()
-                                    ui.notify("Solicitud de parada enviada", type="warning")
-                                except Exception as exc:
-                                    notify_error(exc)
-                            ui.button("Detener trabajo", on_click=stop, color="negative")
-                    ui.button("Detener", icon="stop", on_click=confirm.open, color="negative").props("outline")
-                ui.separator().style("background:#333c4b")
-                ui.label("Salida del proceso").classes("studio-section")
-                ui.code(jobs.tail(item["id"], limit=8000), language="text").classes(
-                    "w-full text-caption"
-                ).style("max-height:470px;overflow:auto;white-space:pre-wrap")
-                ui.label("Los trabajos continúan ejecutándose al cerrar el navegador.").classes("studio-muted text-caption")
-            detail()
+        with ui.card().classes("studio-panel").style("width:310px;max-width:100%"):
+            panel_heading("Historial")
+            query = ui.input("Buscar").props("outlined dense clearable").classes("w-full")
+            chooser = ui.select({}, label="Ejecución").props("outlined dense").classes("w-full")
+            comparisons = ui.select([], multiple=True, label="Comparar runs").props("outlined dense use-chips").classes("w-full")
+            ui.button("Actualizar historial", icon="refresh", on_click=lambda: refresh_history()).props("flat")
+        with ui.column().classes("flex-1 gap-3").style("min-width:300px"):
+            with ui.card().classes("studio-panel w-full"):
+                title = ui.label("Selecciona una ejecución").classes("text-h6")
+                summary = ui.label("").classes("studio-muted")
+                progress = ui.linear_progress(value=0).classes("w-full")
+                progress.set_visibility(False)
+                machine = ui.label("").classes("studio-muted text-caption")
+                with ui.dialog() as confirmation, ui.card():
+                    ui.label("¿Detener la ejecución y su grupo de procesos?")
+                    def stop():
+                        try:
+                            item = current["item"]
+                            if item:
+                                jobs.stop(item["id"])
+                            confirmation.close()
+                        except Exception as exc:
+                            notify_error(exc)
+                    ui.button("Cancelar", on_click=confirmation.close).props("flat")
+                    ui.button("Detener", color="negative", on_click=stop)
+                stop_button = ui.button("Detener", icon="stop", color="negative", on_click=confirmation.open).props("outline")
+                stop_button.set_visibility(False)
+            with ui.card().classes("studio-panel w-full"):
+                panel_heading("Métricas de entrenamiento")
+                with ui.row().classes("w-full items-center"):
+                    tags = ui.select([], multiple=True, label="Métricas").props("outlined dense use-chips use-input").classes("flex-1")
+                    axis = ui.select({"iteration":"Iteraciones", "time":"Tiempo (min)"}, value="iteration", label="Eje X").props("outlined dense")
+                    logarithmic = ui.switch("Escala log")
+                ui.label("Suavizado exponencial").classes("studio-muted text-caption")
+                smoothing = ui.slider(min=0, max=0.95, step=0.05, value=0.6).props("label")
+                chart_notice = ui.label("Esperando eventos TensorBoard...").classes("studio-muted")
+                chart_box = ui.column().classes("w-full gap-3")
+                figures = {}
+                def export_csv():
+                    stream = io.StringIO()
+                    writer = csv.writer(stream)
+                    writer.writerow(["run", "metric", "iteration", "wall_time", "value"])
+                    for name, series in current["series"].items():
+                        for tag in tags.value or []:
+                            for point in series.get(tag, []):
+                                writer.writerow([name, tag, *point])
+                    ui.download(stream.getvalue().encode(), "metrics.csv")
+                ui.button("Exportar CSV", icon="download", on_click=export_csv).props("flat")
+            with ui.expansion("Resultados, configuración y checkpoints", icon="fact_check").classes("studio-panel w-full"):
+                result_box = ui.column().classes("w-full")
+                cp = ui.select(["latest"], value="latest", label="Checkpoint").props("outlined dense").classes("w-full")
+                with ui.row().classes("w-full"):
+                    episodes = ui.number("Episodios", value=4, min=1, max=10000, format="%.0f").props("outlined dense")
+                    iterations = ui.number("Iteraciones adicionales", value=100, min=1, max=1000000, format="%.0f").props("outlined dense")
+                    streaming = ui.switch("WebRTC (play)")
+                def action(kind, nominal=False):
+                    try:
+                        run = current["run"]
+                        if not run:
+                            raise ValueError("No hay snapshot asociado")
+                        if not nominal and not checkpoints(run):
+                            raise ValueError("No hay checkpoint PPO disponible")
+                        identity = jobs.start(kind, run_path=run, name=f"{run.name} · {kind}",
+                                              checkpoint=cp.value or "latest", episodes=int(episodes.value or 4),
+                                              iterations=int(iterations.value or 100), nominal_only=nominal,
+                                              teleop=kind=="play", livestream=kind=="play" and bool(streaming.value))
+                        refresh_history()
+                        chooser.value = "job:" + identity
+                    except Exception as exc:
+                        notify_error(exc)
+                with ui.row().classes("w-full"):
+                    ui.button("Evaluar nominal", on_click=lambda: action("evaluate", True)).props("outline")
+                    ui.button("Evaluar PPO", on_click=lambda: action("evaluate")).props("outline")
+                    ui.button("Play PPO", on_click=lambda: action("play")).props("outline")
+                    ui.button("Play nominal", on_click=lambda: action("play", True)).props("outline")
+                    ui.button("Reanudar PPO", on_click=lambda: action("resume")).props("outline")
+                    ui.button("Exportar ONNX", on_click=lambda: action("export")).props("outline")
+            with ui.expansion("Consola de Isaac Lab", icon="terminal", value=True).classes("studio-panel w-full"):
+                with ui.row().classes("w-full items-center"):
+                    follow = ui.switch("Seguir salida", value=True)
+                    pause = ui.switch("Pausar visor", value=False)
+                    search = ui.input("Buscar en ventana").props("outlined dense clearable")
+                    def earlier():
+                        reader = log_state["reader"]
+                        if reader:
+                            reader.reset(reader.window * 2)
+                            follow.value = False
+                    ui.button("Cargar anteriores", on_click=earlier).props("flat")
+                    def download():
+                        reader = log_state["reader"]
+                        if reader and reader.path.is_file():
+                            ui.download(str(reader.path))
+                    ui.button("Descargar log", icon="download", on_click=download).props("flat")
+                console = ui.element("div").classes("w-full").style("height:340px;overflow:auto;background:#0d1118;border-radius:6px;padding:10px")
+                with console:
+                    log_text = ui.label("").style("white-space:pre;font:12px monospace;display:block")
+                def bottom():
+                    ui.run_javascript(f'const e=document.getElementById("c{console.id}"); if(e) e.scrollTop=e.scrollHeight;')
+                ui.button("Ir al final", icon="vertical_align_bottom", on_click=lambda: (setattr(follow, "value", True), bottom())).props("flat")
 
-    def select(identifier: str):
-        state["id"] = identifier
-        detail.refresh()
+    def refresh_history():
+        nonlocal saved, records
+        saved = existing_runs()
+        records = {}
+        for rec in jobs.list_all(limit=500):
+            try:
+                item = jobs.status(rec["id"])
+                records["job:" + rec["id"]] = item
+            except (OSError, ValueError):
+                continue
+        linked = {item.get("run") for item in records.values()}
+        options = {key: f"{item['status'].upper()} · {item['name']} · {item['id'][:6]}"
+                   for key, item in sorted(records.items(), key=lambda pair: pair[1]["status"] not in {"running","starting"})}
+        options.update({"run:" + name: name for name, run in saved.items() if str(run) not in linked})
+        needle = str(query.value or "").lower()
+        options = {k:v for k,v in options.items() if needle in v.lower() or k == chooser.value}
+        previous = chooser.value
+        default = "job:" + job if "job:" + job in options else next(iter(options), None)
+        if chooser.options != options:
+            chooser.set_options(options, value=previous if previous in options else default)
+        selected = [name for name in comparisons.value or [] if name in saved]
+        if list(comparisons.options) != list(saved):
+            comparisons.set_options(list(saved), value=selected)
 
-    def refresh():
-        browser.refresh()
-        if state["id"] is not None:
-            detail.refresh()
+    def run_for(item):
+        if item and item.get("run"):
+            return Path(item["run"])
+        if item:
+            # Existing-run jobs have explicit --run even before the marker exists.
+            argv = json.loads(item["argv"])
+            if "--run" in argv:
+                path = Path(argv[argv.index("--run")+1]).resolve()
+                if path in saved.values():
+                    return path
+        if chooser.value and chooser.value.startswith("run:"):
+            return saved.get(chooser.value[4:])
+        return None
 
-    ui.timer(3.0, refresh)
+    def render_results(run):
+        result_box.clear()
+        with result_box:
+            if not run:
+                ui.label("Todavía no hay snapshot.").classes("studio-muted")
+                return
+            try:
+                meta = json.loads((run / "experiment.json").read_text())
+                ui.label(f"{meta['robot']['name']} · {meta['controller']['mode']} · {meta['scenario']['name']}")
+                with ui.expansion("Configuración efectiva").classes("w-full"):
+                    ui.code(json.dumps(meta, indent=2), language="json").classes("w-full")
+                for name in ("smoke.json", "evaluation_nominal.json", "evaluation_policy.json"):
+                    path = run / name
+                    if path.is_file():
+                        with ui.expansion(name).classes("w-full"):
+                            ui.code(path.read_text(), language="json").classes("w-full")
+            except (OSError, ValueError, KeyError) as exc:
+                ui.label(str(exc))
+
+    def read_all(runs):
+        output = {}
+        warnings = []
+        for name, path in runs.items():
+            if path not in readers:
+                readers[path] = ScalarReader(path)
+            reader = readers[path]
+            output[name] = reader.read()
+            warnings.extend(reader.errors)
+        for path in list(readers):
+            if path not in runs.values():
+                readers.pop(path)
+        return output, warnings
+
+    def draw():
+        selected = list(tags.value or [])
+        if set(figures) != set(selected):
+            chart_box.clear()
+            figures.clear()
+            with chart_box:
+                for tag in selected:
+                    fig = go.Figure()
+                    figures[tag] = ui.plotly(fig).classes("w-full")
+        for tag in selected:
+            fig = go.Figure()
+            for name, series in current["series"].items():
+                points = series.get(tag, [])
+                if not points:
+                    continue
+                origin = min(p[1] for p in points)
+                x = [p[0] if axis.value=="iteration" else (p[1]-origin)/60 for p in points]
+                y = [p[2] for p in points]
+                trace = fig.add_scatter(x=x, y=y, mode="lines", name=name, opacity=0.35 if smoothing.value else 1)
+                if smoothing.value:
+                    fig.add_scatter(x=x, y=smooth(y, float(smoothing.value)), mode="lines", name=name+" · smooth")
+            fig.update_layout(template="plotly_dark", title=tag, height=310, uirevision=tag+axis.value,
+                              paper_bgcolor="#181f2a", plot_bgcolor="#181f2a",
+                              margin=dict(l=45,r=20,t=45,b=40), xaxis_title=axis.value,
+                              yaxis_type="log" if logarithmic.value else "linear")
+            figures[tag].figure = fig
+            figures[tag].update()
+
+    async def tick():
+        nonlocal busy
+        if busy:
+            return
+        busy = True
+        try:
+            refresh_history()
+            item = records.get(chooser.value)
+            run = run_for(item)
+            current["item"] = item
+            title.text = item["name"] if item else (run.name if run else "Selecciona una ejecución")
+            summary.text = item["status"].upper() if item else ("Histórico" if run else "")
+            stop_button.set_visibility(bool(item and item["status"] in {"running","starting"}))
+            if run != current["run"]:
+                current["run"] = run
+                render_results(run)
+            cps = ["latest"] + (checkpoints(run) if run else [])
+            if list(cp.options) != cps:
+                cp.set_options(cps, value=cp.value if cp.value in cps else "latest")
+            if item and item["id"] != log_state["key"]:
+                log_state.update(reader=LogReader(Path(item["logfile"])), key=item["id"])
+                log_text.text = ""
+            elif not item:
+                log_state.update(reader=None, key=None)
+                log_text.text = "Sin consola gestionada para este run."
+            reader = log_state["reader"]
+            if reader and not pause.value:
+                at_bottom = await ui.run_javascript(f'const e=document.getElementById("c{console.id}"); return !e || e.scrollHeight-e.scrollTop-e.clientHeight<25;')
+                text = clean_console(reader.read())
+                if search.value:
+                    text = "\n".join(line for line in text.splitlines() if str(search.value).lower() in line.lower())
+                if text != log_text.text:
+                    log_text.text = text
+                    if follow.value and at_bottom:
+                        bottom()
+            targets = {run.name: run} if run else {}
+            targets.update({name:saved[name] for name in comparisons.value or [] if name in saved})
+            series, warnings = await asyncio.to_thread(read_all, targets)
+            current["series"] = series
+            available = sorted({tag for metrics in series.values() for tag in metrics})
+            if list(tags.options) != available:
+                preferred = [tag for tag in ("Train/mean_reward","Train/mean_episode_length","Loss/value_function","Loss/surrogate") if tag in available]
+                retained = [tag for tag in tags.value or [] if tag in available]
+                tags.set_options(available, value=retained or preferred or available[:4])
+            chart_notice.text = (" · ".join(warnings) if warnings else
+                                 (f"{len(available)} métricas disponibles" if available else "Esperando eventos TensorBoard..."))
+            draw()
+            training = item.get("training", {}) if item else {}
+            primary = series.get(run.name, {}) if run else {}
+            latest = max((points[-1][0] for points in primary.values() if points), default=None)
+            total = training.get("iterations")
+            start = training.get("start_iteration", 0)
+            progress.set_visibility(bool(total and latest is not None))
+            if total and latest is not None:
+                done = max(0, min(total, latest-start+1))
+                progress.value = done / total
+                summary.text += f" · {done}/{total} iteraciones"
+            machine.text = "Sistema actual · " + " · ".join(f"{key}: {value}" for key,value in (await asyncio.to_thread(hardware)).items())
+        except Exception as exc:
+            chart_notice.text = str(exc)
+        finally:
+            busy = False
+
+    query.on_value_change(lambda _: refresh_history())
+    tags.on_value_change(lambda _: draw())
+    axis.on_value_change(lambda _: draw())
+    logarithmic.on_value_change(lambda _: draw())
+    smoothing.on_value_change(lambda _: draw())
+    refresh_history()
+    ui.timer(3.0, tick)
+    ui.timer(0.1, tick, once=True)
