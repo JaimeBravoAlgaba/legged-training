@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import csv
+import difflib
+from datetime import datetime, timezone
 import io
 import json
 from pathlib import Path
@@ -23,7 +25,7 @@ def runs(job: str = ""):
     saved = {}
     readers = {}
     log_state = {"reader": None, "key": None}
-    current = {"run": None, "series": {}, "item": None}
+    current = {"run": None, "series": {}, "item": None, "result_signature": None}
     busy = False
 
     with ui.row().classes("w-full items-start gap-4").style("flex-wrap:wrap"):
@@ -58,7 +60,7 @@ def runs(job: str = ""):
                 panel_heading("Métricas de entrenamiento")
                 with ui.row().classes("w-full items-center"):
                     tags = ui.select([], multiple=True, label="Métricas").props("outlined dense use-chips use-input").classes("flex-1")
-                    axis = ui.select({"iteration":"Iteraciones", "time":"Tiempo (min)"}, value="iteration", label="Eje X").props("outlined dense")
+                    axis = ui.select({"iteration":"Iteraciones", "time":"Tiempo (min)", "transitions":"Transiciones"}, value="iteration", label="Eje X").props("outlined dense")
                     logarithmic = ui.switch("Escala log")
                 ui.label("Suavizado exponencial").classes("studio-muted text-caption")
                 smoothing = ui.slider(min=0, max=0.95, step=0.05, value=0.6).props("label")
@@ -75,6 +77,26 @@ def runs(job: str = ""):
                                 writer.writerow([name, tag, *point])
                     ui.download(stream.getvalue().encode(), "metrics.csv")
                 ui.button("Exportar CSV", icon="download", on_click=export_csv).props("flat")
+                def config_diff():
+                    names = list(current["series"])
+                    if len(names) < 2:
+                        ui.notify("Selecciona al menos dos runs", type="warning")
+                        return
+                    first, second = (saved.get(name) for name in names[:2])
+                    if not first or not second:
+                        return
+                    blocks = []
+                    for filename in ("experiment.yaml","robot.yaml","runtime.yaml","scenario.yaml","agent.yaml"):
+                        pa, pb = first / "configs" / filename, second / "configs" / filename
+                        if pa.is_file() and pb.is_file():
+                            blocks.extend(difflib.unified_diff(pa.read_text().splitlines(), pb.read_text().splitlines(),
+                                                            fromfile=first.name+"/"+filename, tofile=second.name+"/"+filename, lineterm=""))
+                    with ui.dialog() as dialog, ui.card().classes("w-full").style("max-width:1000px"):
+                        ui.label("Diferencias de los dos primeros runs seleccionados")
+                        ui.code("\n".join(blocks) or "Sin diferencias", language="diff").classes("w-full").style("max-height:70vh;overflow:auto")
+                        ui.button("Cerrar", on_click=dialog.close)
+                    dialog.open()
+                ui.button("Comparar YAML", icon="compare_arrows", on_click=config_diff).props("flat")
             with ui.expansion("Resultados, configuración y checkpoints", icon="fact_check").classes("studio-panel w-full"):
                 result_box = ui.column().classes("w-full")
                 cp = ui.select(["latest"], value="latest", label="Checkpoint").props("outlined dense").classes("w-full")
@@ -176,10 +198,25 @@ def runs(job: str = ""):
                 ui.label(f"{meta['robot']['name']} · {meta['controller']['mode']} · {meta['scenario']['name']}")
                 with ui.expansion("Configuración efectiva").classes("w-full"):
                     ui.code(json.dumps(meta, indent=2), language="json").classes("w-full")
+                import json as _json
+                evaluations = {}
                 for name in ("smoke.json", "evaluation_nominal.json", "evaluation_policy.json"):
                     path = run / name
                     if path.is_file():
                         with ui.expansion(name).classes("w-full"):
+                            ui.code(path.read_text(), language="json").classes("w-full")
+                        if name.startswith("evaluation"):
+                            evaluations[name] = _json.loads(path.read_text()).get("metrics", {})
+                if evaluations:
+                    fig = go.Figure()
+                    for name, metrics in evaluations.items():
+                        fig.add_bar(name=name, x=list(metrics), y=list(metrics.values()))
+                    fig.update_layout(template="plotly_dark", barmode="group", height=350)
+                    ui.plotly(fig).classes("w-full")
+                    ui.label("Las métricas tienen unidades diferentes; compara cada métrica entre políticas.").classes("studio-muted text-caption")
+                with ui.expansion("Historial de evaluaciones").classes("w-full"):
+                    for path in sorted((run / "evaluations").glob("*.json"), reverse=True):
+                        with ui.expansion(path.stem).classes("w-full"):
                             ui.code(path.read_text(), language="json").classes("w-full")
             except (OSError, ValueError, KeyError) as exc:
                 ui.label(str(exc))
@@ -214,7 +251,20 @@ def runs(job: str = ""):
                 if not points:
                     continue
                 origin = min(p[1] for p in points)
-                x = [p[0] if axis.value=="iteration" else (p[1]-origin)/60 for p in points]
+                if axis.value == "transitions":
+                    import yaml
+                    path = saved.get(name)
+                    try:
+                        meta = json.loads((path / "experiment.json").read_text())
+                        agent_cfg = yaml.safe_load((path / "configs" / "agent.yaml").read_text())
+                        stride = int(meta["simulation"]["num_envs"]) * int(agent_cfg["num_steps_per_env"])
+                    except (OSError, KeyError, TypeError, ValueError):
+                        continue
+                    if tag.endswith("/time"):
+                        continue
+                    x = [(p[0]+1)*stride for p in points]
+                else:
+                    x = [p[0] if axis.value=="iteration" else (p[1]-origin)/60 for p in points]
                 y = [p[2] for p in points]
                 trace = fig.add_scatter(x=x, y=y, mode="lines", name=name, opacity=0.35 if smoothing.value else 1)
                 if smoothing.value:
@@ -223,8 +273,7 @@ def runs(job: str = ""):
                               paper_bgcolor="#181f2a", plot_bgcolor="#181f2a",
                               margin=dict(l=45,r=20,t=45,b=40), xaxis_title=axis.value,
                               yaxis_type="log" if logarithmic.value else "linear")
-            figures[tag].figure = fig
-            figures[tag].update()
+            figures[tag].update_figure(fig)
 
     async def tick():
         nonlocal busy
@@ -239,8 +288,11 @@ def runs(job: str = ""):
             title.text = item["name"] if item else (run.name if run else "Selecciona una ejecución")
             summary.text = item["status"].upper() if item else ("Histórico" if run else "")
             stop_button.set_visibility(bool(item and item["status"] in {"running","starting"}))
-            if run != current["run"]:
+            signature = (str(run), tuple((p.name,p.stat().st_mtime_ns) for p in
+                         sorted(run.glob("*.json")))) if run else None
+            if signature != current["result_signature"]:
                 current["run"] = run
+                current["result_signature"] = signature
                 render_results(run)
             cps = ["latest"] + (checkpoints(run) if run else [])
             if list(cp.options) != cps:
@@ -261,11 +313,14 @@ def runs(job: str = ""):
                     log_text.text = text
                     if follow.value and at_bottom:
                         bottom()
+                    elif not at_bottom:
+                        follow.value = False
             targets = {run.name: run} if run else {}
             targets.update({name:saved[name] for name in comparisons.value or [] if name in saved})
             series, warnings = await asyncio.to_thread(read_all, targets)
             current["series"] = series
             available = sorted({tag for metrics in series.values() for tag in metrics})
+            available = [tag for tag in available if not tag.endswith("/time")]
             if list(tags.options) != available:
                 preferred = [tag for tag in ("Train/mean_reward","Train/mean_episode_length","Loss/value_function","Loss/surrogate") if tag in available]
                 retained = [tag for tag in tags.value or [] if tag in available]
@@ -275,7 +330,7 @@ def runs(job: str = ""):
             draw()
             training = item.get("training", {}) if item else {}
             primary = series.get(run.name, {}) if run else {}
-            latest = max((points[-1][0] for points in primary.values() if points), default=None)
+            latest = max((points[-1][0] for tag, points in primary.items() if points and not tag.endswith("/time")), default=None)
             total = training.get("iterations")
             start = training.get("start_iteration", 0)
             progress.set_visibility(bool(total and latest is not None))
@@ -283,6 +338,13 @@ def runs(job: str = ""):
                 done = max(0, min(total, latest-start+1))
                 progress.value = done / total
                 summary.text += f" · {done}/{total} iteraciones"
+                reward = primary.get("Train/mean_reward", [])
+                if reward:
+                    summary.text += f" · reward {reward[-1][2]:.4f}"
+                if item and done > 0 and item["status"] in {"running", "starting"}:
+                    elapsed = max(0, (datetime.now(timezone.utc)-datetime.fromisoformat(item["created"])).total_seconds())
+                    remaining = elapsed * (total-done) / done
+                    summary.text += f" · {elapsed/60:.1f} min · ETA {remaining/60:.1f} min"
             machine.text = "Sistema actual · " + " · ".join(f"{key}: {value}" for key,value in (await asyncio.to_thread(hardware)).items())
         except Exception as exc:
             chart_notice.text = str(exc)

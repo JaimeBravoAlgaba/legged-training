@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import re
 
 
 def select_checkpoint(run: Path, filename: str = "latest") -> Path:
@@ -13,7 +14,8 @@ def select_checkpoint(run: Path, filename: str = "latest") -> Path:
         if not candidate.is_file():
             raise FileNotFoundError(f"No checkpoint: {candidate}")
         return candidate.resolve()
-    candidates = sorted(run.glob("model_*.pt"), key=lambda p: p.stat().st_mtime)
+    candidates = sorted((p for p in run.glob("model_*.pt") if re.fullmatch(r"model_\d+\.pt", p.name)),
+                        key=lambda p: int(p.stem[6:]))
     if not candidates:
         raise FileNotFoundError(f"No model_*.pt in {run}; train first")
     return candidates[-1]

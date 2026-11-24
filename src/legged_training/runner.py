@@ -110,6 +110,7 @@ def execute(args, cfg: dict, src: Path, *, app=None):
         finally:
             env.close()
         return
+    env.unwrapped._studio_metrics_enabled = args.command in ("train", "resume", "finetune")
     wrapped = RslRlVecEnvWrapper(env)
     train_cfg = load_yaml(cfg["_paths"]["agent"])
     train_cfg["seed"] = int(cfg["experiment"]["seed"])
@@ -207,6 +208,14 @@ def execute(args, cfg: dict, src: Path, *, app=None):
                       "nominal_only": nominal, "checkpoint": None if checkpoint is None else str(checkpoint)}
             if args.command == "evaluate":
                 suffix = "nominal" if nominal else "policy"
+                from datetime import datetime, timezone
+                from uuid import uuid4
+                result["seed"] = int(cfg["experiment"]["seed"])
+                result["requested_episodes"] = int(args.episodes)
+                history = run / "evaluations"
+                history.mkdir(exist_ok=True)
+                stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+                write_json(history / f"{stamp}_{suffix}_{uuid4().hex[:8]}.json", result)
                 write_json(run / f"evaluation_{suffix}.json", result)
             print(json.dumps(result, indent=2))
     finally:

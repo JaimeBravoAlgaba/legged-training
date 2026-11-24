@@ -255,6 +255,8 @@ class StaticResidualEnv(DirectRLEnv):
         self._last_failure |= failed
         # No implicit PD: effort target is the full HybridPD computation.
         self.robot.set_joint_effort_target(torque, joint_ids=self._joint_ids)
+        if getattr(self, "_studio_metrics_enabled", False):
+            self._studio_effort_target = torque.detach()
 
     def _get_observations(self) -> dict:
         data = self.robot.data
@@ -287,6 +289,38 @@ class StaticResidualEnv(DirectRLEnv):
                  + float(w["height_tracking"]) * height
                  + float(w["residual_penalty"]) * torch.sum(self._actions**2, dim=1)
                  + float(w["residual_rate_penalty"]) * torch.sum(self._action_change**2, dim=1))
+        if getattr(self, "_studio_metrics_enabled", False):
+            # RSL-RL aggregates extras["log"] over rollout steps; use fresh GPU
+            # scalar tensors and avoid explicit .item() / .cpu() in this path.
+            dt = self.cfg.decimation * self.cfg.sim.dt
+            residual = self._actions * float(self.cfg.action_scale_rad)
+            tilt = torch.acos(torch.clamp(upright, -1.0, 1.0))
+            log = {
+                "Locomotion/vx_abs_error_mps": (vel_b[:, 0]-self._commands[:, 0]).abs().mean(),
+                "Locomotion/vy_abs_error_mps": (vel_b[:, 1]-self._commands[:, 1]).abs().mean(),
+                "Locomotion/wz_abs_error_radps": (ang_b[:, 2]-self._commands[:, 2]).abs().mean(),
+                "Locomotion/height_abs_error_m": (z-self.cfg.base_height_m).abs().mean(),
+                "Locomotion/mean_step_tilt_rms_rad": tilt.square().mean().sqrt(),
+                "Locomotion/controller_failure_fraction": self._last_failure.float().mean(),
+                "Residual/commanded_rms_rad": residual.square().mean().sqrt(),
+                "Residual/commanded_max_abs_rad": residual.abs().max(),
+                "Reward/velocity_tracking": float(w["velocity_tracking"])*tracking_xy.mean()*dt,
+                "Reward/yaw_tracking": float(w["yaw_tracking"])*tracking_yaw.mean()*dt,
+                "Reward/upright": float(w["upright"])*upright.mean()*dt,
+                "Reward/height_tracking": float(w["height_tracking"])*height.mean()*dt,
+                "Reward/residual_penalty": float(w["residual_penalty"])*self._actions.square().sum(dim=1).mean()*dt,
+                "Reward/residual_rate_penalty": float(w["residual_rate_penalty"])*self._action_change.square().sum(dim=1).mean()*dt,
+            }
+            torque = getattr(self, "_studio_effort_target", None)
+            if torque is not None:
+                log["Effort/target_rms_Nm"] = torque.square().mean().sqrt()
+                log["Effort/target_max_abs_Nm"] = torque.abs().max()
+            # Timing values are already calculated by the adapter.
+            for key in ("cpp_batch", "gpu_to_cpu", "cpu_to_gpu"):
+                value = self.adapter.last_timing.get(key + "_s")
+                if value is not None:
+                    log["Timing/" + key + "_ms"] = float(value)*1000
+            self.extras["log"] = log
         # Integrate over the control time to keep reward scale episode-length independent.
         return score * (self.cfg.decimation * self.cfg.sim.dt)
 

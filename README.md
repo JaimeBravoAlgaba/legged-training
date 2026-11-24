@@ -346,7 +346,7 @@ RSL-RL 3.0.1):
 - SSH with no desktop is supported: `smoke`, `train` and `evaluate`
   use headless Kit; graphical `play` is not required.
 
-## Legged Training Studio (NiceGUI, first implementation)
+## Legged Training Studio (NiceGUI, V2)
 
 Studio is an optional browser-based control panel for Isaac Lab experiments,
 inspired visually by LM Studio. **It runs in a separate, light Python virtual
@@ -378,33 +378,27 @@ ssh -L 8080:127.0.0.1:8080 jaime@imperial
 
 Then open `http://127.0.0.1:8080` on the laptop.
 
-### What is already functional
+### Studio V2 navigation
 
-- **Dashboard:** quick navigation and latest Studio jobs.
-- **Installation:** choose the Isaac Lab Python interpreter, read actual
-  import/source diagnosis and launch approved maintenance scripts.
-  Scripts do not use sudo or upgrade NVIDIA drivers.
-- **Robots:** inspect configured robots and duplicate a registration; model
-  import and full kinematic/dynamic compatibility still require validation.
-- **Configurations, Controllers, Environments:** secure YAML catalog; CodeMirror
-  editing; structured fields; syntax validation, duplicate, save and delete.
-  Use the **Git** page after saving to commit exactly the changes you select.
-- **Experiments:** choose experiment template, robot, native controller YAML,
-  scenario and PPO agent independently. Edit gait, PD, frequencies, parallel
-  environments, command limits and iterations. Validate or launch. Each launch
-  freezes effective YAML copies inside `outputs/studio_specs/`, without
-  modifying source configurations.
-- **Results:** select an existing run, read saved metrics and checkpoints,
-  compare nominal/PPO evaluation with Plotly, launch evaluations and resume PPO.
-- **Runs:** supervised process launch, recent job history, log tail and
-  confirmation-based process termination. Child processes survive browser
-  closure; execution metadata persists in `.studio/jobs.sqlite3`.
-- **Git:** operate on each repository independently. Inspect diffs, stage or
-  unstage specific changed files, commit only staged files, push, or fast-forward
-  pull (pull requires a clean working tree). No force-push/reset-hard.
-- **Terminal API:** `legged-studio-cli environment`,
-  `legged-studio-cli jobs`, `legged-studio-cli job <id>`,
-  `legged-studio-cli tail <id>`, `legged-studio-cli stop <id>`.
+- **Robots, Controllers, Environments:** direct YAML editor with syntax validation, file creation/duplication/deletion, external-change detection and unsaved file-switch confirmation.
+- **Experiments:** select YAML components and launch jobs; optional launch overrides are explicit. Experiment and agent YAMLs use the same editor. Validation uses a disposable snapshot.
+- **Runs:** unified jobs/history, live TensorBoard scalar graphs, run comparison, YAML differences, console search/pause/scroll/download, checkpoint selection, evaluation, resume, play and export. Older snapshots are discoverable even if the job/run association was not recorded.
+- **Git:** stage/unstage selected files, commit, push and fast-forward pull.
+- **System:** interpreter setup, diagnostics, installation and maintenance.
+
+Studio reads RSL-RL event files locally; no separate TensorBoard server is required.
+New training runs publish an explicit job-to-output link and record reward,
+locomotion and effort-target metrics. Hardware metrics refer to the whole
+machine and are live only. Resume merges scalar points by step, preferring
+the latest event for duplicate steps. Long plots use bounded scalar sampling,
+so CSV export represents the displayed sample, not the complete raw history.
+Existing raw event files and full console logs remain on disk.
+
+After pulling V2, rerun `bash scripts/studio/bootstrap.sh` to install the
+additional optional Studio dependencies (TensorBoard, psutil, NVML).
+Restart Studio with `bash scripts/studio/start.sh`. Existing running jobs
+should not be stopped merely by restarting the browser or Studio.
+Real Isaac/GPU and interactive browser validation are required on Imperial.
 
 ### Standalone installation and maintenance scripts
 
@@ -465,9 +459,7 @@ scripts/environment/       # install, verify, rebuild
 CI runs offline tests and a NiceGUI HTTP route smoke; it cannot launch Isaac
 Sim/PhysX or verify actual GUI rendering on Imperial. Studio's first release
 does not support an embedded 3D viewer, multi-user authentication, arbitrary
-model topology, automatic OS/NVIDIA setup, or the full range of PPO/PhysX
-parameter forms yet. Until those are implemented, use the YAML advanced editor
-and the existing CLI for unsupported options. The Studio server binds to
+model topology, automatic OS/NVIDIA setup, or all proposed V2 monitoring features. Use the direct YAML editor and existing CLI for unsupported options. The Studio server binds to
 localhost by default; do not expose it directly to untrusted networks.
 
 ---
