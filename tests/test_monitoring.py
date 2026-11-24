@@ -1,5 +1,6 @@
 """Offline tests of Studio V2 metrics and run links."""
 import os
+import importlib.util
 import tempfile
 import unittest
 from pathlib import Path
@@ -44,6 +45,7 @@ class MonitoringTest(unittest.TestCase):
                 publish_run(Path(td), command="train", iterations=10)
             self.assertEqual(json.loads(marker.read_text())["iterations"], 10)
 
+    @unittest.skipUnless(importlib.util.find_spec("tensorboard"), "optional Studio dependency")
     def test_tensorboard_multiple_files_and_reload(self):
         from tensorboard.summary.writer.event_file_writer import EventFileWriter
         from tensorboard.compat.proto.event_pb2 import Event

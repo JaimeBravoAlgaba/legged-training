@@ -26,6 +26,7 @@ def shell(active: str, title: str, subtitle: str = ""):
     .studio-nav { background:#0b0f15!important; border-right:1px solid #29313d;
       padding:10px 6px!important; }
     .studio-nav .q-btn { width:100%; min-height:40px; border-radius:8px; color:#94a2b8; }
+    .q-drawer--mini .studio-nav .q-btn .block { display:none; }
     .studio-nav .nav-active { color:#9fb0ff!important; background:#222c50!important; }
     .studio-main { padding:26px 30px 50px; width:100%; max-width:1450px; gap:20px; }
     .studio-panel { background:#181f2a!important; border:1px solid #303947!important;
@@ -54,10 +55,20 @@ def shell(active: str, title: str, subtitle: str = ""):
         with ui.row().classes("items-center gap-3"):
             ui.label("Isaac Lab · C++").classes("studio-muted text-caption")
     with ui.left_drawer(value=True).classes("studio-nav").props("width=210 bordered") as drawer:
-        def toggle():
-            drawer.props("mini") if not mini["value"] else drawer.props(remove="mini")
-            mini["value"] = not mini["value"]
         mini = {"value": False}
+        def set_mini(value):
+            mini["value"] = bool(value)
+            drawer.props("mini mini-width=65") if mini["value"] else drawer.props(remove="mini")
+        def toggle():
+            set_mini(not mini["value"])
+            ui.run_javascript("localStorage.setItem('legged-studio-mini', " + ("'1'" if mini["value"] else "'0'") + ")")
+        async def restore_sidebar():
+            try:
+                value = await ui.run_javascript("return localStorage.getItem('legged-studio-mini') === '1';")
+                set_mini(value)
+            except Exception:
+                pass
+        ui.timer(0.1, restore_sidebar, once=True)
         ui.button(icon="menu", on_click=toggle).props("flat dense").classes("w-full")
         with ui.column().classes("gap-2 w-full"):
             for index, (path, icon, label) in enumerate(NAV):

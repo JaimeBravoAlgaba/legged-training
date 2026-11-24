@@ -124,13 +124,19 @@ def runs(job: str = ""):
                     ui.button("Evaluar PPO", on_click=lambda: action("evaluate")).props("outline")
                     ui.button("Play PPO", on_click=lambda: action("play")).props("outline")
                     ui.button("Play nominal", on_click=lambda: action("play", True)).props("outline")
-                    ui.button("Reanudar PPO", on_click=lambda: action("resume")).props("outline")
+                    with ui.dialog() as resume_confirm, ui.card():
+                        ui.label("¿Reanudar desde el checkpoint seleccionado?")
+                        ui.button("Cancelar", on_click=resume_confirm.close).props("flat")
+                        ui.button("Reanudar", on_click=lambda: (resume_confirm.close(), action("resume")))
+                    ui.button("Reanudar PPO", on_click=resume_confirm.open).props("outline")
                     ui.button("Exportar ONNX", on_click=lambda: action("export")).props("outline")
             with ui.expansion("Consola de Isaac Lab", icon="terminal", value=True).classes("studio-panel w-full"):
                 with ui.row().classes("w-full items-center"):
                     follow = ui.switch("Seguir salida", value=True)
                     pause = ui.switch("Pausar visor", value=False)
                     search = ui.input("Buscar en ventana").props("outlined dense clearable")
+                    severity = ui.select(["Todos", "Error", "Warning", "Info"], value="Todos", label="Filtrar").props("outlined dense")
+                    wrap = ui.switch("Ajustar líneas")
                     def earlier():
                         reader = log_state["reader"]
                         if reader:
@@ -145,9 +151,18 @@ def runs(job: str = ""):
                 console = ui.element("div").classes("w-full").style("height:340px;overflow:auto;background:#0d1118;border-radius:6px;padding:10px")
                 with console:
                     log_text = ui.label("").style("white-space:pre;font:12px monospace;display:block")
+                wrap.on_value_change(lambda _: log_text.style("white-space:pre-wrap;overflow-wrap:anywhere" if wrap.value else "white-space:pre;overflow-wrap:normal"))
                 def bottom():
                     ui.run_javascript(f'const e=document.getElementById("c{console.id}"); if(e) e.scrollTop=e.scrollHeight;')
                 ui.button("Ir al final", icon="vertical_align_bottom", on_click=lambda: (setattr(follow, "value", True), bottom())).props("flat")
+                def expand_console():
+                    with ui.dialog().props("maximized") as dialog, ui.card().classes("w-full h-full"):
+                        ui.button("Cerrar", on_click=dialog.close)
+                        expanded = ui.label(log_text.text).classes("w-full").style("white-space:pre;font:12px monospace;overflow:auto;height:85vh")
+                        timer = ui.timer(1, lambda: setattr(expanded, "text", log_text.text))
+                        dialog.on("hide", lambda: timer.deactivate())
+                    dialog.open()
+                ui.button("Ampliar consola", icon="open_in_full", on_click=expand_console).props("flat")
 
     def refresh_history():
         nonlocal saved, records
@@ -309,6 +324,9 @@ def runs(job: str = ""):
                 text = clean_console(reader.read())
                 if search.value:
                     text = "\n".join(line for line in text.splitlines() if str(search.value).lower() in line.lower())
+                if severity.value != "Todos":
+                    terms = {"Error": ("error", "exception", "traceback", "fatal"), "Warning": ("warn",), "Info": ("info",)}[severity.value]
+                    text = "\n".join(line for line in text.splitlines() if any(term in line.lower() for term in terms))
                 if text != log_text.text:
                     log_text.text = text
                     if follow.value and at_bottom:

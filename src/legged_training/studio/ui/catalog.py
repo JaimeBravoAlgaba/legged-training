@@ -14,6 +14,21 @@ def configuration_editor(group: str):
     def dirty():
         return state["editor"] is not None and state["editor"].value != state["source"]
 
+    def mark_browser_dirty(flag):
+        editor = state["editor"]
+        if editor is not None:
+            # One set per page, since Experiments contains two YAML editors.
+            key = str(editor.id)
+            ui.run_javascript(
+                "window.studioDirty ??= new Set();"
+                "if (!window.studioDirtyHandler) {"
+                "window.studioDirtyHandler = true;"
+                "window.addEventListener('beforeunload', e => {"
+                "if (window.studioDirty.size) { e.preventDefault(); e.returnValue = ''; }"
+                "}); }"
+                f"window.studioDirty.{'add' if flag else 'delete'}('{key}');"
+            )
+
     def guard(action):
         if not dirty():
             action()
@@ -24,6 +39,7 @@ def configuration_editor(group: str):
                 ui.button("Cancelar", on_click=dialog.close).props("flat")
                 def discard():
                     dialog.close()
+                    mark_browser_dirty(False)
                     action()
                 ui.button("Descartar", color="negative", on_click=discard)
         dialog.open()
@@ -74,6 +90,7 @@ def configuration_editor(group: str):
                 state["editor"] = editor
                 def changed(_):
                     status.text = "Cambios sin guardar" if dirty() else "Sin cambios"
+                    mark_browser_dirty(dirty())
                 editor.on_value_change(changed)
                 def save():
                     try:
@@ -83,9 +100,15 @@ def configuration_editor(group: str):
                         state["source"] = store.read(group, name)
                         editor.value = state["source"]
                         status.text = "Guardado"
+                        mark_browser_dirty(False)
                         ui.notify("YAML guardado", type="positive")
                     except Exception as exc:
                         notify_error(exc)
+                editor.on("keydown", lambda _: save(), js_handler="""(e) => {
+                    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+                        e.preventDefault(); emit({});
+                    }
+                }""")
                 def validate():
                     try:
                         store.validate(str(editor.value))

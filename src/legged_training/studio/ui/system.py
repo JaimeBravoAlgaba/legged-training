@@ -84,7 +84,7 @@ def installation():
                                 identity = jobs.start_maintenance(action)
                                 dialog.close()
                                 ui.notify(f"Mantenimiento iniciado: {identity}", type="positive")
-                                ui.navigate.to("/runs")
+                                ui.navigate.to(f"/runs?job={identity}")
                             except Exception as exc:
                                 notify_error(exc)
                         ui.button("Ejecutar", on_click=start)
