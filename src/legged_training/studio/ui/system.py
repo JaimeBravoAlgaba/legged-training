@@ -15,38 +15,22 @@ from legged_training.studio.ui.layout import shell, panel_heading, notify_error
 
 @ui.page("/")
 def dashboard():
-    shell("/", "Panel de control", "Instalación, experimentos y ejecución de robots desde Imperial.")
-    jobs = JobService()
-    with ui.row().classes("w-full gap-4").style("flex-wrap:wrap"):
-        for title, icon, route, description in (
-            ("Nueva simulación", "play_circle", "/experiments", "Prepara un robot y lanza Isaac Lab"),
-            ("Robots", "precision_manufacturing", "/robots", "Descripción, geometría y actuadores"),
-            ("Configuraciones", "description", "/configurations", "Edita YAML y guarda perfiles"),
-            ("Entorno", "construction", "/installation", "Comprueba Isaac Lab y recompila C++"),
-        ):
-            with ui.card().classes("studio-panel").style("flex:1 1 220px;min-width:220px"):
-                ui.icon(icon, size="32px").style("color:#92a4ff")
-                panel_heading(title, description)
-                ui.button("Abrir", icon="arrow_forward", on_click=lambda route=route: ui.navigate.to(route)).props("flat")
-    with ui.card().classes("studio-panel w-full"):
-        panel_heading("Trabajos recientes")
-        try:
-            entries = jobs.list_all(limit=5)
-            if not entries:
-                ui.label("Todavía no hay trabajos desde Studio.").classes("studio-muted")
-            for entry in entries:
-                status = jobs.status(entry["id"])
-                with ui.row().classes("w-full items-center justify-between"):
-                    ui.label(status["name"])
-                    ui.badge(status["status"].upper(), color="grey-8")
-        except Exception as exc:
-            notify_error(exc)
-        ui.button("Ver ejecuciones", icon="list", on_click=lambda: ui.navigate.to("/runs")).props("outline")
+    ui.navigate.to("/experiments")
 
 
 @ui.page("/installation")
+def legacy_installation():
+    ui.navigate.to("/system")
+
+
+@ui.page("/settings")
+def legacy_settings():
+    ui.navigate.to("/system")
+
+
+@ui.page("/system")
 def installation():
-    shell("/installation", "Instalación y entorno",
+    shell("/system", "Sistema",
           "Studio funciona sin Isaac Sim; instala o verifica por separado el entorno de simulación.")
     service = EnvironmentService()
     jobs = JobService()
@@ -113,11 +97,7 @@ def installation():
         ui.code("bash scripts/studio/bootstrap.sh\nbash scripts/studio/start.sh", language="bash")
 
 
-@ui.page("/settings")
-def settings():
-    shell("/settings", "Ajustes", "Rutas, entorno, privacidad y ejecución local")
-    env = EnvironmentService()
-    store = ConfigStore()
+    env = service
     with ui.card().classes("studio-panel w-full"):
         panel_heading("Workspace")
         for label, path in (

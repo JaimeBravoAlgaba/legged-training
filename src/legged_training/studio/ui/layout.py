@@ -4,17 +4,13 @@ from __future__ import annotations
 from nicegui import ui
 
 NAV = [
-    ("/", "dashboard", "Dashboard"),
-    ("/installation", "construction", "Instalación"),
     ("/robots", "precision_manufacturing", "Robots"),
     ("/controllers", "tune", "Controladores"),
     ("/environments", "terrain", "Entornos"),
-    ("/configurations", "folder_open", "Configuraciones"),
     ("/experiments", "science", "Experimentos"),
     ("/runs", "monitor_heart", "Ejecuciones"),
-    ("/results", "analytics", "Resultados"),
     ("/git", "account_tree", "Git"),
-    ("/settings", "settings", "Ajustes"),
+    ("/system", "settings", "Sistema"),
 ]
 
 
@@ -29,7 +25,7 @@ def shell(active: str, title: str, subtitle: str = ""):
       box-shadow:none!important; padding:0 18px!important; height:57px; }
     .studio-nav { background:#0b0f15!important; border-right:1px solid #29313d;
       padding:10px 6px!important; }
-    .studio-nav .q-btn { width:44px; height:44px; border-radius:11px; color:#94a2b8; }
+    .studio-nav .q-btn { width:100%; min-height:40px; border-radius:8px; color:#94a2b8; }
     .studio-nav .nav-active { color:#9fb0ff!important; background:#222c50!important; }
     .studio-main { padding:26px 30px 50px; width:100%; max-width:1450px; gap:20px; }
     .studio-panel { background:#181f2a!important; border:1px solid #303947!important;
@@ -57,11 +53,17 @@ def shell(active: str, title: str, subtitle: str = ""):
             ui.badge("DEV", color="grey-9").props("outline")
         with ui.row().classes("items-center gap-3"):
             ui.label("Isaac Lab · C++").classes("studio-muted text-caption")
-            ui.button(icon="settings", on_click=lambda: ui.navigate.to("/settings")).props("flat round dense")
-    with ui.left_drawer(value=True).classes("studio-nav").style("width:65px!important").props("mini mini-width=65 bordered"):
-        with ui.column().classes("items-center gap-2 w-full"):
-            for path, icon, label in NAV:
-                button = ui.button(icon=icon, on_click=lambda path=path: ui.navigate.to(path)).props("flat round")
+    with ui.left_drawer(value=True).classes("studio-nav").props("width=210 bordered") as drawer:
+        def toggle():
+            drawer.props("mini") if not mini["value"] else drawer.props(remove="mini")
+            mini["value"] = not mini["value"]
+        mini = {"value": False}
+        ui.button(icon="menu", on_click=toggle).props("flat dense").classes("w-full")
+        with ui.column().classes("gap-2 w-full"):
+            for index, (path, icon, label) in enumerate(NAV):
+                if index in (3, 5):
+                    ui.separator()
+                button = ui.button(label, icon=icon, on_click=lambda path=path: ui.navigate.to(path)).props("flat align=left")
                 if path == active:
                     button.classes("nav-active")
                 with button:

@@ -30,6 +30,7 @@ class ExperimentBuilder:
         scenario: str,
         agent: str,
         changes: dict[str, dict[str, Any]] | None = None,
+        preview: bool = False,
     ) -> tuple[Path, dict]:
         changes = changes or {}
         if set(changes) - {"robot", "runtime", "scenario", "agent", "experiment"}:
@@ -98,6 +99,8 @@ class ExperimentBuilder:
                 "agent": agent, "overrides": changes,
                 "experiment_path": str(experiment_path),
             }, indent=2, sort_keys=True), encoding="utf-8")
+            if preview:
+                shutil.rmtree(path)
             return experiment_path, cfg
         except BaseException:
             shutil.rmtree(path, ignore_errors=True)
