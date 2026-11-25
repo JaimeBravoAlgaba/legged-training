@@ -14,7 +14,7 @@ from legged_training.studio.jobs import JobService
 from legged_training.studio.monitoring import existing_runs, checkpoints
 from legged_training.studio.ui.layout import shell, notify_error
 from legged_training.studio.ui.dock import install_dock, dock_panel
-from legged_training.contracts import observation_contract, observation_version
+from legged_training.contracts import contract_for
 
 LABELS = {"experiment":"Experimento", "robot":"Robot", "runtime":"Controlador",
           "scenario":"Escenario", "agent":"Agente PPO"}
@@ -324,10 +324,10 @@ def experiments():
                     ("scheduler.estimator_hz","Estimator Hz","float"),("scheduler.locomotion_hz","Locomotion Hz","float"),
                     ("scheduler.residual_hz","Residual Hz","float")])
             elif category=="Política":
-                fields("experiment",[("policy.action_scale_rad","Escala residual (rad)","float"),("policy.frequency_hz","Frecuencia (Hz)","float")])
-                fields("runtime",[("safety.residual_max_q","Límite residual (rad)","float")])
+                fields("experiment",[("policy.action_scale_rad","Escala residual (rad)","float"),("policy.action_scale_rad_s","Escala velocidad (rad/s)","float"),("policy.frequency_hz","Frecuencia (Hz)","float")])
+                fields("runtime",[("safety.residual_max_q","Límite residual (rad)","float"),("safety.residual_max_dq","Límite velocidad (rad/s)","float")])
                 try:
-                    contract=observation_contract(observation_version(draft.data("experiment")))
+                    contract=contract_for(draft.data("experiment"))
                     ui.label(f"V{contract['version']} · {contract['total_dim']} observaciones · {contract['action_dim']} acciones")
                     with ui.expansion("Contrato de observaciones").classes("w-full"):
                         for item in contract["fields"]:ui.label(f"{item['name']} · {item['size']}").classes("text-caption")
@@ -397,7 +397,7 @@ def experiments():
                             ui.label(label).classes("text-caption").style("width:85px;overflow:hidden;text-overflow:ellipsis")
                             ui.linear_progress(value=max(0,min(1,float(value)))).classes("flex-1")
                             ui.label(f"{float(value)*100:.0f}%").classes("text-caption")
-                contract=observation_contract(observation_version(cfg))
+                contract=contract_for(cfg)
                 dims=draft.data("agent")["policy"]["actor_hidden_dims"]
                 ui.label("Actor: "+" → ".join(map(str,[contract["total_dim"],*dims,contract["action_dim"]]))).classes("studio-muted text-caption")
                 native=draft.data("runtime")
@@ -406,6 +406,8 @@ def experiments():
                     ui.label("Frecuencias de simulación y runtime incompatibles").classes("text-negative text-caption")
                 if float(cfg["policy"]["action_scale_rad"])>float(native["safety"]["residual_max_q"]):
                     ui.label("La escala supera el límite residual del runtime").classes("text-negative text-caption")
+                if float(cfg["policy"].get("action_scale_rad_s",0))>float(native["safety"].get("residual_max_dq",0)):
+                    ui.label("La escala de velocidad supera el límite del runtime").classes("text-negative text-caption")
             except Exception as exc:ui.label(str(exc)).classes("text-negative text-caption")
         browser_dirty()
 

@@ -7,7 +7,7 @@ from pathlib import Path
 
 from .config_store import ConfigStore, ConfigError
 from .experiment_builder import ExperimentBuilder
-from legged_training.contracts import observation_contract, observation_version
+from legged_training.contracts import contract_for
 
 GROUPS = {"experiment":"experiments", "robot":"robots", "runtime":"controllers",
           "scenario":"scenarios", "agent":"agents"}
@@ -100,7 +100,7 @@ class ExperimentDraft:
         if type(sim["num_envs"]) is not int or type(cfg["agent"]["max_iterations"]) is not int or n <= 0 or it <= 0 or not all(math.isfinite(v) and v>0 for v in (hz, physics, float(sim["episode_length_s"]))):
             raise ConfigError("Entornos, iteraciones, frecuencias y duración deben ser positivos")
         steps, batches, epochs = validate_agent(agent, n)
-        contract = observation_contract(observation_version(cfg))
+        contract = contract_for(cfg)
         layers = [contract["total_dim"], *agent["policy"]["actor_hidden_dims"], contract["action_dim"]]
         return {"Entornos":n, "Iteraciones":it, "Observaciones":contract["total_dim"],
                 "Acciones":contract["action_dim"], "Decimación":physics/hz,
@@ -136,7 +136,7 @@ class ExperimentDraft:
         old = json.loads((source / "experiment.json").read_text())
         old_agent = self.store.validate((source / "configs/agent.yaml").read_text())
         new, agent = self.data("experiment"), self.data("agent")
-        if observation_version(old) != observation_version(new) or old["robot"]["name"] != self.data("robot")["name"]:
+        if contract_for(old) != contract_for(new) or old["robot"]["name"] != self.data("robot")["name"]:
             raise ConfigError("Fine-tuning exige el mismo robot y contrato de observaciones")
         for key in ("actor_hidden_dims", "critic_hidden_dims", "activation",
                     "actor_obs_normalization", "critic_obs_normalization"):

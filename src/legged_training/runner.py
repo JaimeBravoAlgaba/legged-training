@@ -14,7 +14,7 @@ from rsl_rl.runners import OnPolicyRunner
 
 from . import TASK_ID
 from .assets import prepare_asset
-from .contracts import OBSERVATION_DIM, ACTION_DIM, canonical_joint_names, observation_contract, observation_version
+from .contracts import OBSERVATION_DIM, ACTION_DIM, canonical_joint_names, contract_for, observation_version
 from .envs.static_residual_env import StaticResidualEnvCfg
 from .provenance import initialize_run
 from .checkpoint import select_checkpoint
@@ -30,7 +30,9 @@ def make_environment(cfg: dict, src: Path, *, interactive: bool = False):
     r = cfg["_robot"]
     env_cfg = StaticResidualEnvCfg()
     env_cfg.observation_version = observation_version(cfg)
-    env_cfg.observation_space = observation_contract(env_cfg.observation_version)["total_dim"]
+    contract = contract_for(cfg)
+    env_cfg.observation_space = contract["total_dim"]
+    env_cfg.action_space = contract["action_dim"]
     env_cfg.ground_z_m = float(load_yaml(cfg["_paths"]["runtime"])["locomotion"].get("ground_z_O", 0.0))
     sim = cfg["simulation"]
     env_cfg.scene.num_envs = int(sim["num_envs"])
@@ -53,6 +55,7 @@ def make_environment(cfg: dict, src: Path, *, interactive: bool = False):
     env_cfg.experiment = {key: value for key, value in cfg.items() if not key.startswith("_")}
     env_cfg.foot_body_names = tuple(r["foot_body_names"])
     env_cfg.action_scale_rad = float(cfg["policy"]["action_scale_rad"])
+    env_cfg.action_scale_rad_s = float(cfg["policy"].get("action_scale_rad_s", 0.0))
     env_cfg.base_height_m = float(r["base_height_m"])
     env_cfg.foot_radius_m = float(r["foot_radius_m"])
     env_cfg.effort_limit_nm = float(r["effort_limit_nm"])
@@ -98,7 +101,7 @@ def execute(args, cfg: dict, src: Path, *, app=None):
         try:
             env.reset()
             for i in range(args.steps):
-                actions = torch.zeros((env.unwrapped.num_envs, ACTION_DIM), device=env.unwrapped.device)
+                actions = torch.zeros((env.unwrapped.num_envs, env.unwrapped.cfg.action_space), device=env.unwrapped.device)
                 _, reward, terminated, truncated, _ = env.step(actions)
                 if not torch.all(torch.isfinite(reward)):
                     raise RuntimeError(f"Non-finite reward at smoke step {i}")
@@ -150,8 +153,8 @@ def execute(args, cfg: dict, src: Path, *, app=None):
             print(f"Loaded checkpoint: {checkpoint}")
         if args.command == "finetune":
             source_cfg = json.loads((Path(args.from_run) / "experiment.json").read_text())
-            if observation_version(source_cfg) != observation_version(cfg):
-                raise ValueError("Cannot fine-tune across observation contracts V1/V2")
+            if contract_for(source_cfg) != contract_for(cfg):
+                raise ValueError("Cannot fine-tune across different observation/action contracts")
             original = select_checkpoint(args.from_run, args.checkpoint)
             runner.load(str(original), load_optimizer=False)
             # RSL-RL load() restores the checkpoint iteration even when it skips
@@ -198,7 +201,7 @@ def execute(args, cfg: dict, src: Path, *, app=None):
                                      (env.unwrapped.step_dt) * 3))
             with torch.inference_mode():
                 while finished < args.episodes and steps < max_steps:
-                    actions = torch.zeros((wrapped.num_envs, ACTION_DIM), device=wrapped.device) if nominal else policy(observations)
+                    actions = torch.zeros((wrapped.num_envs, env.unwrapped.cfg.action_space), device=wrapped.device) if nominal else policy(observations)
                     observations, rewards, dones, infos = wrapped.step(actions)
                     reward_sum += float(rewards.float().mean().item())
                     steps += 1

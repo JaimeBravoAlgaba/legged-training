@@ -63,16 +63,17 @@ class CppBatchAdapter:
             self.torque_saturated[indices] = False
 
     def step(self, *, time_s: float, q, dq, base_pos, base_rpy, base_vel, base_ang_vel,
-             feet, contacts, cmd_vel, residual_q, reset_indices=()):
+             feet, contacts, cmd_vel, residual_q, reset_indices=(), residual_dq=None):
         torch = self.torch
         t0 = time.perf_counter()
         args = [self.cpu(x) for x in
                 (q, dq, base_pos, base_rpy, base_vel, base_ang_vel,
                  feet, contacts, cmd_vel, residual_q)]
+        kwargs = {"residual_q": args[9], "reset_indices": list(map(int, reset_indices))}
+        if residual_dq is not None:
+            kwargs["residual_dq"] = self.cpu(residual_dq)
         t1 = time.perf_counter()
-        data = self.controller.step(
-            float(time_s), *args[:9], residual_q=args[9], reset_indices=list(map(int, reset_indices))
-        )
+        data = self.controller.step(float(time_s), *args[:9], **kwargs)
         t2 = time.perf_counter()
         converted = {k: torch.from_numpy(v).to(device=self.device)
                      for k, v in data.items()}

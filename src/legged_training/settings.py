@@ -78,18 +78,23 @@ def load_experiment(name: str, root: Path = ROOT, *,
             raise SettingsError(f"Missing or invalid {section} section")
     if cfg["controller"].get("mode") not in {"kinematic", "static", "mpc"}:
         raise SettingsError("controller.mode must be kinematic, static or mpc")
-    from .contracts import observation_fields, observation_version
+    from .contracts import observation_fields, observation_version, policy_type, POSITION_POLICY, POSITION_VELOCITY_POLICY
     obs = cfg.get("observations", {})
     try:
         version = observation_version(cfg)
     except ValueError as exc:
         raise SettingsError(str(exc)) from exc
-    expected_order = [name for name, _ in observation_fields(version)]
+    try:
+        expected_order = [name for name, _ in observation_fields(version, policy_type(cfg))]
+    except ValueError as exc:
+        raise SettingsError(str(exc)) from exc
     if obs.get("actor") != expected_order:
         raise SettingsError(f"Actor observation contract must match canonical order: {expected_order}")
     reward_keys = {"velocity_tracking", "yaw_tracking", "upright", "height_tracking", "residual_penalty", "residual_rate_penalty"}
     if version == 2:
         reward_keys |= {"torque_penalty", "termination_penalty", "sigmas"}
+    if policy_type(cfg) == POSITION_VELOCITY_POLICY:
+        reward_keys |= {"residual_velocity_penalty", "residual_velocity_rate_penalty"}
     if set(cfg["rewards"]) != reward_keys:
         raise SettingsError(f"Reward terms must be exactly {sorted(reward_keys)} in V{version}")
     if version == 2:
@@ -108,8 +113,8 @@ def load_experiment(name: str, root: Path = ROOT, *,
         raise SettingsError("Unknown/missing termination limits")
     if float(cfg["termination"]["min_height_m"]) <= 0 or float(cfg["termination"]["max_tilt_rad"]) <= 0:
         raise SettingsError("Termination limits must be positive")
-    if cfg["policy"].get("type") != "joint_position_residual":
-        raise SettingsError("Only joint_position_residual is implemented")
+    if policy_type(cfg) not in (POSITION_POLICY, POSITION_VELOCITY_POLICY):
+        raise SettingsError("Unsupported residual policy")
     if cfg["agent"].get("algorithm") != "ppo":
         raise SettingsError("Only PPO with RSL-RL is implemented")
     if cfg["scenario"].get("name") not in SCENARIOS:
@@ -155,6 +160,11 @@ def load_experiment(name: str, root: Path = ROOT, *,
     max_q = float(native["safety"].get("residual_max_q", 0))
     if max_q <= 0 or float(cfg["policy"]["action_scale_rad"]) > max_q:
         raise SettingsError("action scale must be <= runtime residual_max_q and both positive")
+    if policy_type(cfg) == POSITION_VELOCITY_POLICY:
+        scale_dq = float(cfg["policy"].get("action_scale_rad_s", 0))
+        max_dq = float(native["safety"].get("residual_max_dq", 0))
+        if not (math.isfinite(scale_dq) and math.isfinite(max_dq) and 0 < scale_dq <= max_dq):
+            raise SettingsError("velocity action scale must be positive and <= runtime residual_max_dq")
     cfg["_paths"] = {
         "experiment": str(source),
         "robot": str(robot_file),

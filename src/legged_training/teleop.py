@@ -75,7 +75,7 @@ def run_keyboard_teleop(wrapped, *, policy, nominal_only: bool, app, realtime: b
                 if not nominal_only:
                     updated = wrapped.get_observations()
                     observations = updated[0] if isinstance(updated, tuple) else updated
-                actions = (torch.zeros((1, 12), device=wrapped.device)
+                actions = (torch.zeros((1, env.cfg.action_space), device=wrapped.device)
                            if nominal_only else policy(observations))
                 observations, _, dones, _ = wrapped.step(actions)
                 step += 1

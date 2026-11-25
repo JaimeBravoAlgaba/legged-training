@@ -22,7 +22,7 @@ from isaaclab.sim.spawners.from_files import GroundPlaneCfg, spawn_ground_plane
 from isaaclab.utils import configclass
 from isaaclab.utils.math import euler_xyz_from_quat, quat_apply, quat_apply_inverse
 
-from legged_training.contracts import ACTION_DIM, OBSERVATION_DIM, canonical_joint_names, reorder_indices
+from legged_training.contracts import ACTION_DIM, OBSERVATION_DIM, JOINT_DIM, split_residual, canonical_joint_names, reorder_indices
 from legged_training.cpp_adapter import CppBatchAdapter
 from legged_training.commands import mixture_weights, apply_mixture
 from legged_training.foot_frames import foot_frame, foot_rigid_prim_paths
@@ -63,6 +63,7 @@ class StaticResidualEnvCfg(DirectRLEnvCfg):
     runtime_yaml: str = ""
     foot_body_names: tuple[str, ...] = ("FL_foot", "FR_foot", "RL_foot", "RR_foot")
     action_scale_rad: float = 0.10
+    action_scale_rad_s: float = 0.0
     effort_limit_nm: float = 30.0
     observation_version: int = 1
     ground_z_m: float = 0.0
@@ -100,7 +101,7 @@ class StaticResidualEnv(DirectRLEnv):
         ]
         self._canonical_names = expected
         self._default_q = self.robot.data.default_joint_pos[:, self._joint_ids]
-        self._actions = torch.zeros((self.num_envs, ACTION_DIM), device=self.device)
+        self._actions = torch.zeros((self.num_envs, cfg.action_space), device=self.device)
         self._previous_actions = torch.zeros_like(self._actions)
         self._action_change = torch.zeros_like(self._actions)
         self._commands = torch.zeros((self.num_envs, 3), device=self.device)
@@ -257,11 +258,12 @@ class StaticResidualEnv(DirectRLEnv):
         self._pending_resets = []
         if resets:
             self.adapter.reset(resets)
+        residual_q, residual_dq = split_residual(self._actions, self.cfg.action_scale_rad, self.cfg.action_scale_rad_s)
         torque, failed = self.adapter.step(
             time_s=float(self.sim.current_time),
             q=q, dq=dq, base_pos=pos, base_rpy=rpy, base_vel=vel,
             base_ang_vel=ang, feet=feet, contacts=contacts, cmd_vel=cmd,
-            residual_q=self._actions * float(self.cfg.action_scale_rad),
+            residual_q=residual_q, residual_dq=residual_dq,
             reset_indices=resets,
         )
         self._last_failure |= failed
@@ -373,17 +375,20 @@ class StaticResidualEnv(DirectRLEnv):
             "yaw_tracking": torch.exp(-dw.square() / sigma["yaw_tracking"]**2),
             "upright": torch.exp(-gravity_error.square().sum(dim=1) / sigma["upright"]**2),
             "height_tracking": torch.exp(-dh.square() / sigma["height_tracking"]**2),
-            "residual_penalty": self._actions.square().sum(dim=1),
-            "residual_rate_penalty": (self._action_change * self.cfg.action_scale_rad / dt).square().sum(dim=1),
+            "residual_penalty": self._actions[:, :JOINT_DIM].square().sum(dim=1),
+            "residual_rate_penalty": (self._action_change[:, :JOINT_DIM] * self.cfg.action_scale_rad / dt).square().sum(dim=1),
             "torque_penalty": self.adapter.last_torque.square().sum(dim=1),
         }
+        if self.cfg.action_space == 2*JOINT_DIM:
+            terms["residual_velocity_penalty"] = self._actions[:, JOINT_DIM:].square().sum(dim=1)
+            terms["residual_velocity_rate_penalty"] = (self._action_change[:, JOINT_DIM:] * self.cfg.action_scale_rad_s / dt).square().sum(dim=1)
         weighted = {key: value * float(w[key]) * dt for key, value in terms.items()}
         physical = (self._last_end[:, 0] | self._last_end[:, 1]) & ~self._last_end[:, 2]
         weighted["termination_penalty"] = physical.float() * float(w["termination_penalty"])
         reward = sum(weighted.values())
         if getattr(self, "_studio_metrics_enabled", False):
             tilt = torch.acos(torch.clamp(-data.projected_gravity_b[:, 2], -1., 1.))
-            residual = self._actions * self.cfg.action_scale_rad
+            residual, residual_dq = split_residual(self._actions, self.cfg.action_scale_rad, self.cfg.action_scale_rad_s)
             torque = self.adapter.last_torque
             self._end_counts += torch.stack((self._last_end.any(dim=1).sum(), self._last_end[:, 3].sum())).float()
             log = {
@@ -396,12 +401,16 @@ class StaticResidualEnv(DirectRLEnv):
                 "Locomotion/orientation_error": gravity_error.norm(dim=1).mean(),
                 "Residual/commanded_rms_rad": residual.square().mean().sqrt(),
                 "Residual/commanded_max_abs_rad": residual.abs().max(),
-                "Residual/raw_action_saturated_fraction": self._raw_saturation.float().mean(),
+                "Residual/raw_action_saturated_fraction": self._raw_saturation[:, :JOINT_DIM].float().mean(),
                 "Effort/target_rms_Nm": torque.square().mean().sqrt(),
                 "Effort/target_max_abs_Nm": torque.abs().max(),
                 "Effort/target_saturated_fraction": self.adapter.torque_saturated.float().mean(),
                 "Termination/completed_fraction_cumulative": self._end_counts[1] / self._end_counts[0].clamp_min(1),
             }
+            if residual_dq is not None:
+                log.update({"Residual/velocity_rms_rad_s": residual_dq.square().mean().sqrt(),
+                            "Residual/velocity_max_abs_rad_s": residual_dq.abs().max(),
+                            "Residual/velocity_raw_saturated_fraction": self._raw_saturation[:, JOINT_DIM:].float().mean()})
             for index, name in enumerate(("low_height", "tilt", "controller_failure", "timeout")):
                 log["Termination/" + name + "_fraction_per_step"] = self._last_end[:, index].float().mean()
             for key, value in weighted.items():
