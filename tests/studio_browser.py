@@ -22,7 +22,10 @@ for i in range(3):
     writer.add_event(Event(step=i, wall_time=i+1, summary=Summary(value=[
         Summary.Value(tag="Train/mean_reward", simple_value=i),
         Summary.Value(tag="Train/mean_reward/time", simple_value=i*2),
-        Summary.Value(tag="Residual/rms", simple_value=i*.1)])))
+        Summary.Value(tag="Residual/rms", simple_value=i*.1),
+        Summary.Value(tag="Train/mean_episode_length", simple_value=i+100),
+        Summary.Value(tag="Loss/value_function", simple_value=i*.2),
+        Summary.Value(tag="Loss/surrogate", simple_value=i*.3)])))
 writer.close()
 
 with sync_playwright() as p:
@@ -33,10 +36,33 @@ with sync_playwright() as p:
     page.goto("http://127.0.0.1:8765/runs")
     expect(page.locator(".studio-dock-panel")).to_have_count(5)
     expect(page.locator(".studio-dock-split")).to_have_count(4, timeout=20000)
-    expect(page.get_by_text("2 métricas disponibles").first).to_be_visible(timeout=20000)
+    expect(page.get_by_text("5 métricas disponibles").first).to_be_visible(timeout=20000)
     metrics = page.locator('[data-dock-key="metrics"]')
     terminal = page.locator('[data-dock-key="console"]')
     assert terminal.bounding_box()["x"] > metrics.bounding_box()["x"]
+    expect(metrics.locator(".studio-chart-card")).to_have_count(4)
+    first = metrics.locator('[data-metric="Train/mean_reward"]')
+    second = metrics.locator('[data-metric="Train/mean_episode_length"]')
+    # Ensure the plot is responsive and its legend does not consume the axes.
+    page.wait_for_function("""() => {
+        const p=document.querySelector('[data-metric="Train/mean_reward"] .js-plotly-plot');
+        return p?._fullLayout?._size?.w > p.clientWidth * .65 && p._fullLayout.showlegend === false;
+    }""", timeout=20000)
+    src = first.locator(".studio-chart-handle").bounding_box()
+    dst = second.locator(".studio-chart-handle").bounding_box()
+    page.mouse.move(src["x"]+src["width"]/2, src["y"]+src["height"]/2)
+    page.mouse.down()
+    page.mouse.move(dst["x"]+dst["width"]/2, dst["y"]+dst["height"]/2, steps=10)
+    page.mouse.up()
+    page.wait_for_function("""() => {
+        const a=document.querySelector('[data-metric="Train/mean_reward"]');
+        const b=document.querySelector('[data-metric="Train/mean_episode_length"]');
+        return Number(a.style.order)>Number(b.style.order);
+    }""")
+    first.locator(".studio-chart-width").click()
+    expect(first).to_have_attribute("data-wide", "true")
+    first.locator(".studio-chart-width").click()
+    expect(first).to_have_attribute("data-wide", "false")
     # Move the divider between metrics and terminal. Both panes resize.
     divider = page.locator('.studio-dock-split[data-path="b"]')
     b = divider.bounding_box()
@@ -67,12 +93,17 @@ with sync_playwright() as p:
     with page.expect_download() as download:
         page.get_by_role("button", name="Exportar CSV completo").click()
     rows = list(csv.DictReader(io.StringIO(Path(download.value.path()).read_text())))
-    assert len(rows) == 9, rows
-    assert {row["metric"] for row in rows} == {"Train/mean_reward", "Train/mean_reward/time", "Residual/rms"}
+    assert len(rows) == 18, rows
+    assert {row["metric"] for row in rows} == {"Train/mean_reward", "Train/mean_reward/time", "Residual/rms", "Train/mean_episode_length", "Loss/value_function", "Loss/surrogate"}
     saved = page.evaluate("JSON.parse(localStorage.getItem('legged-studio-dock-v2')).tree")
     page.reload()
     expect(page.locator(".studio-dock-panel")).to_have_count(6, timeout=20000)
     expect(page.locator(".studio-dock-split")).to_have_count(5)
     assert page.evaluate("JSON.parse(localStorage.getItem('legged-studio-dock-v2')).tree") == saved
+    page.wait_for_function("""() => {
+        const a=document.querySelector('[data-metric="Train/mean_reward"]');
+        const b=document.querySelector('[data-metric="Train/mean_episode_length"]');
+        return a && b && Number(a.style.order)>Number(b.style.order);
+    }""", timeout=20000)
     assert not errors, errors
     browser.close()
