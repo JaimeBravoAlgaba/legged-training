@@ -28,26 +28,51 @@ writer.close()
 with sync_playwright() as p:
     browser = p.chromium.launch()
     page = browser.new_page(viewport={"width": 1920, "height": 1080}, accept_downloads=True)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto("http://127.0.0.1:8765/runs")
     expect(page.locator(".studio-dock-panel")).to_have_count(5)
-    page.wait_for_function("window.leggedDock && document.querySelector('[data-dock-key=metrics]').style.order === '2'")
+    expect(page.locator(".studio-dock-split")).to_have_count(4, timeout=20000)
     expect(page.get_by_text("2 métricas disponibles").first).to_be_visible(timeout=20000)
     metrics = page.locator('[data-dock-key="metrics"]')
     terminal = page.locator('[data-dock-key="console"]')
     assert terminal.bounding_box()["x"] > metrics.bounding_box()["x"]
-    terminal.locator('[data-dock-step="-1"]').click()
-    expect(terminal).to_have_attribute("style", __import__("re").compile(r"--dock-span:\s*4"))
+    # Move the divider between metrics and terminal. Both panes resize.
+    divider = page.locator('.studio-dock-split[data-path="b"]')
+    b = divider.bounding_box()
+    before = metrics.bounding_box()["width"]
+    page.mouse.move(b["x"] + b["width"]/2, b["y"] + b["height"]/2)
+    page.mouse.down()
+    page.mouse.move(b["x"] - 100, b["y"] + b["height"]/2, steps=10)
+    page.mouse.up()
+    page.wait_for_function(f"document.querySelector('[data-dock-key=metrics]').offsetWidth < {before-50}")
+    # Resize the whole viewport: root fits, saved ratio remains the same.
+    page.set_viewport_size({"width": 1440, "height": 900})
+    page.wait_for_timeout(300)
+    root = page.locator(".studio-dock").bounding_box()
+    assert root["x"] + root["width"] <= 1441
+    assert root["y"] + root["height"] <= 901
     page.get_by_role("button", name="Añadir panel de métricas").click()
     expect(page.locator(".studio-dock-panel")).to_have_count(6)
+    expect(page.locator(".studio-dock-split")).to_have_count(5)
     extra = page.locator('[data-dock-key="metrics-1"]')
-    extra.locator(".studio-dock-handle").drag_to(metrics.locator(".studio-dock-header"), target_position={"x":20,"y":10})
-    page.wait_for_function("JSON.parse(localStorage.getItem('legged-studio-dock-v1')).order?.indexOf('metrics-1') < JSON.parse(localStorage.getItem('legged-studio-dock-v1')).order?.indexOf('metrics')")
+    src = extra.locator(".studio-dock-handle").bounding_box()
+    dst = terminal.bounding_box()
+    page.mouse.move(src["x"] + src["width"]/2, src["y"] + src["height"]/2)
+    page.mouse.down()
+    page.mouse.move(dst["x"] + dst["width"]/2, dst["y"] + 35, steps=12)
+    expect(page.locator(".studio-dock-preview")).to_be_visible()
+    page.mouse.up()
+    page.wait_for_function("document.querySelector('[data-dock-key=metrics-1]').offsetTop < document.querySelector('[data-dock-key=console]').offsetTop")
     with page.expect_download() as download:
         page.get_by_role("button", name="Exportar CSV completo").click()
     rows = list(csv.DictReader(io.StringIO(Path(download.value.path()).read_text())))
     assert len(rows) == 9, rows
     assert {row["metric"] for row in rows} == {"Train/mean_reward", "Train/mean_reward/time", "Residual/rms"}
+    saved = page.evaluate("JSON.parse(localStorage.getItem('legged-studio-dock-v2')).tree")
     page.reload()
-    expect(page.locator(".studio-dock-panel")).to_have_count(6, timeout=15000)
-    expect(page.locator('[data-dock-key="console"]')).to_have_attribute("style", __import__("re").compile(r"--dock-span:\s*4"))
+    expect(page.locator(".studio-dock-panel")).to_have_count(6, timeout=20000)
+    expect(page.locator(".studio-dock-split")).to_have_count(5)
+    assert page.evaluate("JSON.parse(localStorage.getItem('legged-studio-dock-v2')).tree") == saved
+    assert not errors, errors
     browser.close()

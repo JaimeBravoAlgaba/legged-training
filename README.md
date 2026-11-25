@@ -680,8 +680,10 @@ The new scenario samples 40% combined, 20% longitudinal, 15% lateral,
 Only active axes are sampled from their original ranges. No reward, actuator,
 or observation-contract change is required. A resumed old run retains its frozen scenario.
 
-In Runs, drag panel headers to rearrange the responsive docking grid; +/- changes
-the grid span. Add independent metric panels, each with its own selections,
+In Runs, drag panel headers toward any panel edge to split that region, or toward
+the workspace border to dock at the root. Dropping in a panel center swaps them.
+Drag the separators with the mouse to resize either axis; ratios are saved and
+recalculated against the available viewport. Add independent metric panels, each with its own selections,
 x-axis, smoothing and log scale. Layout and additional panel count persist in the
 browser. Export CSV complete includes all stored scalar tags and points for the
 selected run and comparisons, without plot smoothing or the 5000-point display cap.

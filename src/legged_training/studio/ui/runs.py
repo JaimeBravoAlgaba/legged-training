@@ -28,20 +28,22 @@ def runs(job: str = ""):
     busy = False
     metric_panels = {}
     install_dock()
-    with ui.row().classes("w-full items-center gap-2").style("padding:0 12px"):
+    ui.add_head_html("<style>.studio-main{padding:8px 0 0!important;gap:2px!important}.studio-main .studio-page-title{font-size:18px}.nicegui-content:has(.studio-dock){padding:8px!important;gap:8px!important}</style>")
+    with ui.row().classes("w-full items-center gap-2"):
         ui.button("Añadir panel de métricas", icon="add_chart", on_click=lambda: add_metrics()).props("outline dense")
         ui.button("Exportar CSV completo", icon="download", on_click=lambda: export_csv()).props("outline dense")
         ui.button("Comparar YAML", icon="compare_arrows", on_click=lambda: config_diff()).props("flat dense")
         ui.button("Restablecer distribución", icon="dashboard_customize", on_click=lambda: ui.run_javascript("window.leggedDock.reset()")).props("flat dense")
-        ui.label("Arrastra las cabeceras para acoplar; − / + ajustan la anchura.").classes("studio-muted text-caption")
+        ui.label("Arrastra las cabeceras hacia un borde para dividir; arrastra los separadores para ajustar.").classes("studio-muted text-caption")
 
     with ui.element("div").classes("studio-dock") as grid:
-        with dock_panel("history", "Historial", 3), ui.card().classes("studio-panel w-full"):
+        ui.element("div").classes("studio-dock-layer")
+        with dock_panel("history", "Historial"), ui.card().classes("studio-panel w-full"):
             query = ui.input("Buscar").props("outlined dense clearable").classes("w-full")
             chooser = ui.select({}, label="Ejecución").props("outlined dense").classes("w-full")
             comparisons = ui.select([], multiple=True, label="Comparar runs").props("outlined dense use-chips").classes("w-full")
             ui.button("Actualizar historial", icon="refresh", on_click=lambda: refresh_history()).props("flat")
-        with dock_panel("status", "Estado de la ejecución", 9), ui.card().classes("studio-panel w-full"):
+        with dock_panel("status", "Estado de la ejecución"), ui.card().classes("studio-panel w-full"):
             title = ui.label("Selecciona una ejecución").classes("text-h6")
             summary = ui.label("").classes("studio-muted")
             progress = ui.linear_progress(value=0).classes("w-full")
@@ -61,7 +63,7 @@ def runs(job: str = ""):
                 ui.button("Detener", color="negative", on_click=stop)
             stop_button = ui.button("Detener", icon="stop", color="negative", on_click=confirmation.open).props("outline")
             stop_button.set_visibility(False)
-        with dock_panel("console", "Terminal", 5), ui.expansion("Consola de Isaac Lab", icon="terminal", value=True).classes("studio-panel w-full"):
+        with dock_panel("console", "Consola de Isaac Lab"), ui.card().classes("studio-panel studio-dock-console-card w-full"):
             with ui.row().classes("w-full items-center"):
                 follow = ui.switch("Seguir salida", value=True)
                 pause = ui.switch("Pausar visor", value=False)
@@ -79,7 +81,7 @@ def runs(job: str = ""):
                     if reader and reader.path.is_file():
                         ui.download(str(reader.path))
                 ui.button("Descargar log", icon="download", on_click=download).props("flat")
-            console = ui.element("div").classes("w-full").style("height:440px;min-height:180px;resize:vertical;overflow:auto;background:#0d1118;border-radius:6px;padding:10px")
+            console = ui.element("div").classes("studio-dock-console")
             with console:
                 log_text = ui.label("").style("white-space:pre;font:12px monospace;display:block")
             wrap.on_value_change(lambda _: log_text.style("white-space:pre-wrap;overflow-wrap:anywhere" if wrap.value else "white-space:pre;overflow-wrap:normal"))
@@ -94,7 +96,7 @@ def runs(job: str = ""):
                     dialog.on("hide", lambda: timer.deactivate())
                 dialog.open()
             ui.button("Ampliar consola", icon="open_in_full", on_click=expand_console).props("flat")
-        with dock_panel("results", "Resultados y acciones", 12), ui.expansion("Resultados, configuración y checkpoints", icon="fact_check").classes("studio-panel w-full"):
+        with dock_panel("results", "Resultados y checkpoints"), ui.card().classes("studio-panel w-full"):
             result_box = ui.column().classes("w-full")
             cp = ui.select(["latest"], value="latest", label="Checkpoint").props("outlined dense").classes("w-full")
             with ui.row().classes("w-full"):
@@ -130,9 +132,9 @@ def runs(job: str = ""):
 
     def create_metrics(key, *, primary=False):
         with grid:
-            with dock_panel(key, "Métricas de entrenamiento" if primary else "Métricas adicionales", 7 if primary else 6,
+            with dock_panel(key, "Métricas de entrenamiento" if primary else "Métricas adicionales",
                             remove=None if primary else lambda: remove_metrics(key)) as panel:
-                with ui.card().classes("studio-panel w-full"):
+                with ui.card().classes("studio-panel studio-dock-metrics-card w-full"):
                     tags = ui.select([], multiple=True, label="Métricas").props("outlined dense use-chips use-input").classes("w-full")
                     with ui.row().classes("w-full items-center"):
                         axis = ui.select({"iteration":"Iteraciones", "time":"Tiempo (min)", "transitions":"Transiciones"},
@@ -359,7 +361,7 @@ def runs(job: str = ""):
             with chart_box:
                 for tag in selected:
                     fig = go.Figure()
-                    figures[tag] = ui.plotly(fig).classes("w-full")
+                    figures[tag] = ui.plotly(fig).classes("w-full").style("height:100%;min-height:210px")
         for tag in selected:
             fig = go.Figure()
             for name, series in current["series"].items():
@@ -385,7 +387,7 @@ def runs(job: str = ""):
                 trace = fig.add_scatter(x=x, y=y, mode="lines", name=name, opacity=0.35 if smoothing.value else 1)
                 if smoothing.value:
                     fig.add_scatter(x=x, y=smooth(y, float(smoothing.value)), mode="lines", name=name+" · smooth")
-            fig.update_layout(template="plotly_dark", title=tag, height=310, uirevision=tag+axis.value,
+            fig.update_layout(template="plotly_dark", title=tag, autosize=True, uirevision=tag+axis.value,
                               paper_bgcolor="#181f2a", plot_bgcolor="#181f2a",
                               margin=dict(l=45,r=20,t=45,b=40), xaxis_title=axis.value,
                               yaxis_type="log" if logarithmic.value else "linear")
