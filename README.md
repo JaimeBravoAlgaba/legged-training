@@ -729,3 +729,33 @@ while keeping the newest. Confirm permanent deletion after inspecting the
 estimated reclaimed size. Metrics, evaluations, configs and ONNX exports are
 untouched. Stop Studio jobs before deleting; updated CLI runs also hold an
 exclusive lock during training, play, evaluation and export.
+
+
+### Studio workspace responsibilities
+
+- **Experimentos**: reusable training recipes; edit, validate, save, duplicate,
+  compare and launch PPO from scratch or by fine-tuning. The training dialog
+  owns the run name and source checkpoint; a new run snapshots the actual
+  draft whether or not the user saves the recipe.
+- **Ejecuciones**: one entry per training run, read-only frozen configuration,
+  plots, console, checkpoints, resume, ONNX export, completed evaluations,
+  delete and restore a recipe. Resume from the latest retained checkpoint;
+  use fine-tuning to fork from an earlier one.
+- **Simulación**: nominal live resources or a frozen training run with/without
+  PPO. Play with keyboard/WebRTC, evaluate, smoke test and prepare USD.
+  Standalone simulation sessions live in `outputs/simulations/`; evaluation
+  of an existing training run remains in its evaluations folder. The page
+  has its own supervised job history and console. Old ambiguous CLI sessions
+  may still appear in Runs; no existing directories are migrated.
+- **Recursos**: shared robot, controller, scenario and PPO agent catalogs.
+  Saving a recipe uses deterministic private component aliases for changed
+  resources; explicitly check the shared update option to modify the library.
+  Duplicating a recipe copies its private components. Deleting a recipe
+  removes only its unreferenced owned components, not training results.
+- **Desarrollo**: Git and system setup/maintenance (with its own job history).
+
+The existing CLI remains valid. A standalone nominal evaluation can now run
+without a trained checkpoint:
+```bash
+legged-train evaluate --experiment soberano_static_residual --nominal-only --episodes 32 --headless
+```

@@ -64,3 +64,49 @@ class DraftTest(unittest.TestCase):
         self.draft.patch("runtime",{"controller.kp":22.})
         _,cfg=self.draft.build()
         self.assertTrue(self.store.validate(Path(cfg["_paths"]["runtime"]).read_text())["extra_example"])
+
+
+    def test_local_save_and_duplicate_private_resource(self):
+        original=self.store.read("controllers","soberano_static")
+        self.draft.patch("runtime",{"controller.kp":31.})
+        self.draft.save()
+        self.assertEqual(self.store.read("controllers","soberano_static"),original)
+        private="soberano_static_residual_runtime"
+        self.assertNotIn(private,self.store.shared_names("controllers"))
+        draft=ExperimentDraft(self.store,"soberano_static_residual")
+        self.assertEqual(draft.names["runtime"],private)
+        self.assertEqual(draft.data("runtime")["controller"]["kp"],31.)
+        draft.save("copy_soberano")
+        duplicate=ExperimentDraft(self.store,"copy_soberano")
+        self.assertEqual(duplicate.names["runtime"],"copy_soberano_runtime")
+        draft.patch("runtime",{"controller.kp":32.})
+        draft.save()
+        self.assertEqual(ExperimentDraft(self.store,"copy_soberano").data("runtime")["controller"]["kp"],31.)
+        self.store.remove_experiment("copy_soberano")
+        self.assertNotIn("copy_soberano_runtime",self.store.names("controllers"))
+        self.assertIn("soberano_static",self.store.names("controllers"))
+
+    def test_explicit_shared_save(self):
+        self.draft.patch("runtime",{"controller.kp":33.})
+        self.draft.save(shared=True)
+        self.assertEqual(self.store.validate(self.store.read("controllers","soberano_static"))["controller"]["kp"],33.)
+
+    def test_restore_effective_snapshot(self):
+        import json
+        self.draft.patch("runtime",{"controller.kp":41.})
+        self.draft.patch("experiment",{"simulation.num_envs":8})
+        path,cfg=self.draft.build()
+        run=self.root/"outputs"/"saved"
+        (run/"configs").mkdir(parents=True)
+        for key,source in cfg["_paths"].items():
+            shutil.copyfile(source,run/"configs"/(key+".yaml"))
+        meta={k:v for k,v in cfg.items() if not k.startswith("_")}
+        # Effective CLI overrides must be reflected, not the older source YAML.
+        meta["simulation"]["num_envs"]=16
+        (run/"experiment.json").write_text(json.dumps(meta))
+        imported=ExperimentDraft.from_snapshot(self.store,run)
+        imported.save("restored")
+        restored=load_experiment("restored",root=self.root)
+        self.assertEqual(restored["simulation"]["num_envs"],16)
+        self.assertEqual(self.store.validate(Path(restored["_paths"]["runtime"]).read_text())["controller"]["kp"],41.)
+        self.assertEqual(json.loads((run/"experiment.json").read_text())["simulation"]["num_envs"],16)

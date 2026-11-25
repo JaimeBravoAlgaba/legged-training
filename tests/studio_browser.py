@@ -121,5 +121,11 @@ with sync_playwright() as p:
     assert (run / "model_100.pt").is_file()
     assert (run / "experiment.json").is_file()
     assert json.loads((run / "studio_name.json").read_text())["name"] == "Prueba residual q y dq"
+    page.get_by_role("button", name="Simular checkpoint", exact=True).click()
+    page.wait_for_url("**/simulation?**")
+    expect(page.get_by_text("Política RL (checkpoint)", exact=True)).to_be_visible()
+    expect(page.get_by_role("button",name="Iniciar simulación",exact=True)).to_be_visible()
+    expect(page.get_by_role("button",name="Reanudar PPO",exact=True)).to_have_count(0)
+    expect(page.get_by_text("Historial de simulaciones",exact=True)).to_be_visible()
     assert not errors, errors
     browser.close()
