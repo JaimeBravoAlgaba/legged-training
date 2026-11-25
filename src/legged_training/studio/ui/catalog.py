@@ -7,9 +7,9 @@ from legged_training.studio.config_store import ConfigStore, ConfigError
 from legged_training.studio.ui.layout import shell, notify_error, panel_heading
 
 
-def configuration_editor(group: str):
+def configuration_editor(group: str, selected: str = ""):
     store = ConfigStore()
-    state = {"name": None, "source": "", "editor": None}
+    state = {"name": selected or None, "source": "", "editor": None}
 
     def dirty():
         return state["editor"] is not None and state["editor"].value != state["source"]
@@ -52,6 +52,8 @@ def configuration_editor(group: str):
     @ui.refreshable
     def content():
         names = store.shared_names(group)
+        if selected in store.names(group) and selected not in names:
+            names.append(selected)
         name = state["name"] if state["name"] in names else (names[0] if names else None)
         state["name"] = name
         with ui.row().classes("w-full items-start gap-4").style("flex-wrap:wrap"):
@@ -141,24 +143,24 @@ def configurations():
 
 
 @ui.page("/controllers")
-def controllers():
+def controllers(name: str = ""):
     shell("/controllers", "Controladores", "Configuraciones del runtime C++.")
-    configuration_editor("controllers")
+    configuration_editor("controllers", name)
 
 
 @ui.page("/environments")
-def environments():
+def environments(name: str = ""):
     shell("/environments", "Escenarios", "Biblioteca compartida de terrenos y referencias.")
-    configuration_editor("scenarios")
+    configuration_editor("scenarios", name)
 
 
 @ui.page("/robots")
-def robots():
+def robots(name: str = ""):
     shell("/robots", "Robots", "Modelos y configuraciones físicas. Valida cada nuevo modelo antes de simular.")
-    configuration_editor("robots")
+    configuration_editor("robots", name)
 
 
 @ui.page("/agents")
-def agents():
+def agents(name: str = ""):
     shell("/agents", "Agentes PPO", "Biblioteca compartida de arquitecturas y parámetros de optimización.")
-    configuration_editor("agents")
+    configuration_editor("agents", name)

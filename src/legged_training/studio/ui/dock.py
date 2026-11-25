@@ -4,7 +4,7 @@ from nicegui import ui
 
 
 def install_dock(workspace="runs"):
-    if workspace not in {"runs", "experiments"}:
+    if workspace not in {"runs", "recipes"}:
         raise ValueError("Unknown docking workspace")
     ui.add_head_html("""
 <style>
@@ -45,14 +45,17 @@ def install_dock(workspace="runs"):
 <script>
 (() => {
  const workspace='__WORKSPACE__';
- const key=workspace==='runs'?'legged-studio-dock-v2':'legged-studio-experiments-dock-v1', oldKey='legged-studio-dock-v1', gap=7;
+ const key=workspace==='runs'?'legged-studio-dock-v2':'legged-studio-recipes-dock-v1', oldKey='legged-studio-dock-v1', gap=7;
  const root=()=>document.querySelector('.studio-dock');
  const layer=()=>root()?.querySelector(':scope > .studio-dock-layer');
  const panels=()=>Array.from(root()?.children||[]).filter(e=>e.matches('.studio-dock-panel'));
  const leaf=id=>({id}), split=(axis,ratio,a,b)=>({axis,ratio,a,b});
- const defaultTree=()=>workspace==='experiments'?split('x',.20,leaf('catalog'),
-   split('x',.68,split('y',.28,leaf('components'),leaf('parameters')),
-   split('y',.42,leaf('summary'),leaf('yaml')))):split('x',.24,
+ function columns(list){
+   if(!list.length)return null;
+   if(list.length===1)return leaf(list[0]);
+   return split('x',1/list.length,leaf(list[0]),columns(list.slice(1)));
+ }
+ const defaultTree=()=>workspace==='recipes'?columns(panels().map(e=>e.dataset.dockKey)):split('x',.24,
    split('y',.32,leaf('history'),leaf('results')),
    split('x',.64,leaf('metrics'),leaf('console')));
  const read=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(_){return null}};
@@ -87,13 +90,18 @@ def install_dock(workspace="runs"):
    const expected=new Set([...actual,...(state.extras||[])]);
    for(const id of ids(tree))if(!expected.has(id))tree=remove(tree,id);
    for(const id of actual)if(!ids(tree).includes(id)){
+     if(workspace==='recipes'){
+       const n=ids(tree).length;
+       tree=tree?split('x',n/(n+1),tree,leaf(id)):leaf(id);
+       continue;
+     }
      const anchor=ids(tree).includes('metrics')?'metrics':ids(tree)[0];
      tree=anchor?replace(tree,anchor,split('y',.58,leaf(anchor),leaf(id))):leaf(id);
    }
  }
  function minimum(t,axis){
    if(!t)return 0;
-   if(t.id)return axis==='x'?185:100;
+   if(t.id)return axis==='x'?(workspace==='recipes'?300:185):100;
    const a=minimum(t.a,axis), b=minimum(t.b,axis);
    return t.axis===axis?a+b+gap:Math.max(a,b);
  }

@@ -32,11 +32,14 @@ class ExperimentBuilder:
         changes: dict[str, dict[str, Any]] | None = None,
         preview: bool = False,
         documents: dict[str, str] | None = None,
+        recipe_name: str | None = None,
     ) -> tuple[Path, dict]:
         changes = changes or {}
         if set(changes) - {"robot", "runtime", "scenario", "agent", "experiment"}:
             raise ConfigError("Unsupported override section")
         base = self.store.path("experiments", experiment)
+        recipe_name = recipe_name or experiment
+        self.store.path("experiments", recipe_name, must_exist=False)
         selected = {
             "robot": self.store.path("robots", robot),
             "runtime": self.store.path("controllers", controller),
@@ -71,7 +74,7 @@ class ExperimentBuilder:
                 (files / f"{key}.yaml").write_text(overridden, encoding="utf-8")
             # Replace the experiment's selectors; do not mutate its original.
             selection = {
-                "experiment.name": experiment,
+                "experiment.name": recipe_name,
                 "robot.name": robot_name,
                 "robot.config": str(files / "robot.yaml"),
                 "controller.mode": mode,
@@ -100,7 +103,7 @@ class ExperimentBuilder:
             # A C++ run can only consume valid run YAML: rely on the same
             # loader used by the public CLI (scheduler, policy, gains, etc.).
             (path / "selection.json").write_text(json.dumps({
-                "id": identifier, "experiment": experiment, "robot": robot,
+                "id": identifier, "experiment": recipe_name, "robot": robot,
                 "controller": controller, "mode": mode, "scenario": scenario,
                 "agent": agent, "overrides": changes,
                 "experiment_path": str(experiment_path),

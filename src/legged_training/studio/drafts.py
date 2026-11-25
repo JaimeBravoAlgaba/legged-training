@@ -110,7 +110,7 @@ class ExperimentDraft:
                 "Updates PPO totales":epochs*batches*it, "Tiempo simulado / entorno (min)":round(it*steps/hz/60,2),
                 "Parámetros actor (MLP)":sum((a+1)*b for a,b in zip(layers,layers[1:]))}
 
-    def build(self, *, preview=False, mode="train", smoke_envs=1):
+    def build(self, *, preview=False, mode="train", smoke_envs=1, recipe_name=None):
         scenario = self.data("scenario")
         for key in ("vx_range", "vy_range", "wz_range"):
             values = scenario[key]
@@ -129,7 +129,7 @@ class ExperimentDraft:
             self.summary()
         return self.builder.create(experiment=self.names["experiment"], robot=self.names["robot"],
             controller=self.names["runtime"], scenario=self.names["scenario"], agent=self.names["agent"],
-            documents=docs, preview=preview)
+            documents=docs, preview=preview, recipe_name=recipe_name)
 
     def check_finetune(self, source):
         source = Path(source)
