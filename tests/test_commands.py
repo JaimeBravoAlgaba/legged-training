@@ -5,10 +5,10 @@ from legged_training.settings import load_experiment
 
 class CommandMixtureTest(unittest.TestCase):
     def test_preserve_old_scenario(self):
-        self.assertIsNone(mixture_weights(load_experiment("soberano_static_residual_v2")["scenario"]))
+        self.assertIsNone(mixture_weights(load_experiment("static_residual_flat")["scenario"]))
 
     def test_mixed_config(self):
-        cfg = load_experiment("soberano_static_residual_v2_mixed")
+        cfg = load_experiment("soberano_static_residual")
         weights = mixture_weights(cfg["scenario"])
         self.assertEqual(weights, (.4, .2, .15, .15, .1))
         cfg["scenario"]["command_mixture"]["stand"] = .2

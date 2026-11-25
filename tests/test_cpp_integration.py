@@ -45,7 +45,7 @@ class NativeControllerTest(unittest.TestCase):
             str(paths["urdf"]), str(paths["semantics"]), 1,
             runtime_config_path=cfg["_paths"]["runtime"])
         result_a = native.step(*args)
-        result_b = residual.step(*args, residual_q=np.zeros_like(q))
+        result_b = residual.step(*args, residual_q=np.zeros_like(q), residual_dq=np.zeros_like(q))
         np.testing.assert_array_equal(result_a["valid"], result_b["valid"])
         np.testing.assert_array_equal(result_a["updated"], result_b["updated"])
         self.assertTrue(bool(result_a["valid"][0]), "Static baseline must produce a valid command")
@@ -58,12 +58,18 @@ class NativeControllerTest(unittest.TestCase):
         # A constant small residual must not accumulate across scheduler ticks.
         delta = np.zeros_like(q)
         delta[0, 0] = .05
-        for tick in range(1, 21):
+        delta_dq = np.zeros_like(q)
+        delta_dq[0, 1] = .5
+        for tick in range(1, 201):
             at = (tick / 200., *args[1:])
             result_a = native.step(*at)
-            result_b = residual.step(*at, residual_q=delta)
+            result_b = residual.step(*at, residual_q=delta, residual_dq=delta_dq)
         self.assertTrue(bool(result_b["valid"][0]))
         np.testing.assert_allclose(result_b["q"] - result_a["q"], delta, atol=1e-6, rtol=0)
+        np.testing.assert_allclose(result_b["dq"] - result_a["dq"], delta_dq, atol=1e-6, rtol=0)
+        np.testing.assert_allclose(result_b["tau"], result_a["tau"], atol=1e-8)
+        with self.assertRaises(ValueError):
+            residual.step(*at, residual_dq=np.zeros((1,24)))
 
 
 if __name__ == "__main__":

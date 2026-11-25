@@ -27,6 +27,18 @@ class ContractsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             observation_version({"observations": {"version": 3}})
 
+    def test_position_velocity_contract_and_split(self):
+        from legged_training.contracts import contract_for, split_residual, POSITION_VELOCITY_POLICY
+        cfg={"observations":{"version":2},"policy":{"type":POSITION_VELOCITY_POLICY}}
+        contract=contract_for(cfg)
+        self.assertEqual(contract["total_dim"],80)
+        self.assertEqual(contract["action_dim"],24)
+        self.assertEqual(contract["fields"][-1]["size"],24)
+        a=np.ones((2,24));a[:,12:]=-1
+        q,dq=split_residual(a,.05,.5)
+        np.testing.assert_allclose(q,.05);np.testing.assert_allclose(dq,-.5)
+        self.assertIsNone(split_residual(a[:,:12],.05)[1])
+
     def test_joint_names(self):
         with tempfile.TemporaryDirectory() as temp:
             p = Path(temp) / "test.urdf"

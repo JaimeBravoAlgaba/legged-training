@@ -7,7 +7,7 @@ with sync_playwright() as p:
     page.goto("http://127.0.0.1:8765/experiments")
     expect(page.locator(".studio-dock-panel")).to_have_count(5)
     expect(page.locator(".studio-dock-split")).to_have_count(4,timeout=20000)
-    page.get_by_role("button",name="soberano_static_residual_v2_mixed",exact=True).click()
+    page.get_by_role("button",name="soberano_static_residual",exact=True).click()
     expect(page.locator('[data-dock-key="summary"]')).to_contain_text("6,144,000")
     panel=page.locator('[data-dock-key="parameters"]')
     envs=panel.get_by_label("Entornos",exact=True)

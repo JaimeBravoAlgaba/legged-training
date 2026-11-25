@@ -34,5 +34,5 @@ safety:
   max_reference_age_s: 0.05
   nominal_timeout_s: 0.15
   residual_max_q: 0.1
-  residual_max_dq: 0.0
+  residual_max_dq: 1.0
   residual_max_tau: 0.0

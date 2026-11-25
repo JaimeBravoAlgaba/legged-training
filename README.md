@@ -505,13 +505,13 @@ print("Model format:", cfg["_robot"]["asset_format"])
 PY
 
 # First convert the physical URDF to USD (caches the result).
-legged-train assets --experiment soberano_static_flat
+legged-train assets --experiment soberano_static_residual
 
 # Check first without a viewport. Do not train PPO until this passes.
-legged-train smoke --experiment soberano_static_flat --num-envs 1 --steps 100
+legged-train smoke --experiment soberano_static_residual --num-envs 1 --steps 100
 
 # Only after a successful smoke test:
-legged-train play --experiment soberano_static_flat \
+legged-train play --experiment soberano_static_residual \
   --nominal-only --teleop keyboard
 
 # Alternate mode, still with the same Soberano model:
@@ -563,7 +563,7 @@ For example:
 ```bash
 cp configs/controllers/soberano_static.yaml configs/controllers/soberano_static_test.yaml
 # Edit controller gains, gait period/duty or touchdown in *_test.yaml.
-legged-train play --experiment soberano_static_flat \
+legged-train play --experiment soberano_static_residual \
   --controller static \
   --controller-config configs/controllers/soberano_static_test.yaml \
   --nominal-only --teleop keyboard
@@ -574,7 +574,7 @@ To start new PPO training with an explicitly selected robot/controller:
 
 ```bash
 # Only after Soberano can walk stably with nominal Static.
-legged-train train --experiment soberano_static_flat \
+legged-train train --experiment soberano_static_residual \
   --num-envs 32 --max-iterations 10 --headless
 ```
 
@@ -651,7 +651,7 @@ Official documentation: https://isaac-sim.github.io/IsaacLab/v2.3.2/source/tutor
 
 ### Soberano residual V2 (experimental)
 
-Select `soberano_static_residual_v2` in Studio. V1 remains available.
+Select `soberano_static_residual` in Studio. V1 remains available.
 V2 retains the same joint-position residual and HybridPD, uses a fixed
 68-value contract (including native gait phase and nominal contacts), 12
 actions, a 0.05 rad scale, near-zero actor initialization and native RSL-RL
@@ -673,7 +673,7 @@ either. V1 and V2 checkpoints are not interchangeable.
 
 ### Mixed commands and configurable Runs workspace
 
-Select `soberano_static_residual_v2_mixed` (scenario `flat_ground_mixed`)
+Select `soberano_static_residual` (scenario `flat_ground_mixed`)
 for a fresh controlled experiment. The original uniform-command V2 is unchanged.
 The new scenario samples 40% combined, 20% longitudinal, 15% lateral,
 15% rotation, 10% stand, independently per environment at reset/resampling.
@@ -717,3 +717,14 @@ are unchanged), and shares unchanged components. Rename/delete affects only
 the experiment selector, not shared component files or previous runs.
 Fine-tuning creates a new run from a compatible checkpoint without restoring
 the old optimizer; Resume in Runs still uses the original frozen configuration.
+
+
+### Current residual policy
+
+The active Soberano experiment is `soberano_static_residual`: 24 normalized actions
+(first 12 position offsets, next 12 velocity offsets), 80 observations including
+all previous actions. Scale q=0.05 rad, dq=0.50 rad/s, native limits 0.1 rad and
+1 rad/s. Velocity magnitude cost uses normalized actions; rate cost uses the
+physical change in velocity offset divided by policy dt (rad/s²). No torque residual.
+Old 12-action snapshots retain their original contracts for playback/export/resume;
+no cross-contract fine-tuning. Rebuild the native Python binding after updating.

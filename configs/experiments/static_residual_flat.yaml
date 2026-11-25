@@ -7,9 +7,10 @@ controller:
   mode: static
   config: static
 policy:
-  type: joint_position_residual
+  type: joint_position_velocity_residual
   frequency_hz: 50
-  action_scale_rad: 0.10
+  action_scale_rad: 0.05
+  action_scale_rad_s: 0.50
 simulation:
   num_envs: 32
   physics_hz: 200
@@ -18,20 +19,25 @@ simulation:
   device: cuda:0
 scenario:
   name: flat_ground
-  vx_range: [-0.15, 0.15]
-  vy_range: [-0.08, 0.08]
-  wz_range: [-0.25, 0.25]
-  resample_s: 4.0
-  contact_force_threshold_n: 1.0
 observations:
-  actor: [base_velocity_b, base_angular_velocity_b, projected_gravity_b, command_velocity_b, joint_position_offset, joint_velocity, contact_flags, previous_residual_action]
+  version: 2
+  actor: [base_linear_velocity_b, base_angular_velocity_b, projected_gravity_b, base_height, joint_position_offset, joint_velocity, measured_contacts, command_velocity_b, command_height, command_orientation, gait_phase_sin, gait_phase_cos, nominal_contacts, previous_residual_action]
 rewards:
-  velocity_tracking: 2.0
-  yaw_tracking: 1.0
+  velocity_tracking: 10.0
+  yaw_tracking: 5.0
   upright: 1.0
-  height_tracking: 0.5
+  height_tracking: 1.0
   residual_penalty: -0.01
-  residual_rate_penalty: -0.03
+  residual_rate_penalty: -0.001
+  residual_velocity_penalty: -0.01
+  residual_velocity_rate_penalty: -0.00001
+  torque_penalty: -0.0001
+  termination_penalty: -100.0
+  sigmas:
+    velocity_tracking: 0.10
+    yaw_tracking: 0.15
+    upright: 0.15
+    height_tracking: 0.04
 termination:
   min_height_m: 0.17
   max_tilt_rad: 0.85

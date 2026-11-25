@@ -14,14 +14,14 @@ class DraftTest(unittest.TestCase):
         self.root=Path(self.tmp.name)
         shutil.copytree(ROOT/"configs",self.root/"configs")
         self.store=ConfigStore(self.root)
-        self.draft=ExperimentDraft(self.store,"soberano_static_residual_v2_mixed")
+        self.draft=ExperimentDraft(self.store,"soberano_static_residual")
 
     def tearDown(self):
         self.tmp.cleanup()
 
     def test_summary_and_snapshot(self):
         self.assertEqual(self.draft.summary()["Transiciones totales"],6144000)
-        self.assertEqual(self.draft.summary()["Parámetros actor (MLP)"],59596)
+        self.assertEqual(self.draft.summary()["Parámetros actor (MLP)"],63448)
         self.draft.patch("experiment",{"simulation.num_envs":64})
         self.draft.patch("runtime",{"controller.kp":32.})
         self.draft.patch("agent",{"algorithm.num_learning_epochs":6})
@@ -29,7 +29,7 @@ class DraftTest(unittest.TestCase):
         self.assertEqual(cfg["simulation"]["num_envs"],64)
         self.assertEqual(self.store.validate(Path(cfg["_paths"]["runtime"]).read_text())["controller"]["kp"],32.)
         self.assertEqual(self.store.validate(Path(cfg["_paths"]["agent"]).read_text())["algorithm"]["num_learning_epochs"],6)
-        self.assertEqual(load_experiment("soberano_static_residual_v2_mixed",root=self.root)["simulation"]["num_envs"],128)
+        self.assertEqual(load_experiment("soberano_static_residual",root=self.root)["simulation"]["num_envs"],128)
 
     def test_save_as_preserves_shared_components_and_aliases(self):
         original=self.store.read("scenarios","flat_ground_mixed")
@@ -56,7 +56,7 @@ class DraftTest(unittest.TestCase):
     def test_smoke_count_and_compare(self):
         _,cfg=self.draft.build(preview=True,mode="smoke",smoke_envs=3)
         self.assertEqual(cfg["simulation"]["num_envs"],3)
-        other=ExperimentDraft(self.store,"soberano_static_residual_v2")
+        other=ExperimentDraft(self.store,"static_residual_flat")
         self.assertTrue(any("command_mixture" in k for k,_,_ in self.draft.compare(other)))
 
     def test_raw_document_removes_unknown_key(self):

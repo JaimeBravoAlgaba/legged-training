@@ -11,7 +11,7 @@ from legged_training.settings import SettingsError, load_experiment
 
 class MultiRobotTest(unittest.TestCase):
     def test_soberano_experiment_uses_its_own_mass_profile(self):
-        cfg = load_experiment("soberano_static_flat")
+        cfg = load_experiment("soberano_static_residual")
         self.assertEqual(cfg["robot"]["name"], "soberano")
         self.assertEqual(cfg["controller"]["mode"], "static")
         self.assertEqual(cfg["_robot"]["asset_format"], "urdf")
