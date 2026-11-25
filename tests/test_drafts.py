@@ -110,3 +110,24 @@ class DraftTest(unittest.TestCase):
         self.assertEqual(restored["simulation"]["num_envs"],16)
         self.assertEqual(self.store.validate(Path(restored["_paths"]["runtime"]).read_text())["controller"]["kp"],41.)
         self.assertEqual(json.loads((run/"experiment.json").read_text())["simulation"]["num_envs"],16)
+
+
+    def test_named_unsaved_recipe_snapshot(self):
+        self.draft.patch("experiment",{"simulation.num_envs":64})
+        _,cfg=self.draft.build(preview=True,recipe_name="soberano_nueva_receta")
+        self.assertEqual(cfg["experiment"]["name"],"soberano_nueva_receta")
+        self.assertEqual(cfg["simulation"]["num_envs"],64)
+        self.assertNotIn("soberano_nueva_receta",self.store.names("experiments"))
+        self.assertEqual(load_experiment("soberano_static_residual",root=self.root)["simulation"]["num_envs"],128)
+        self.draft.patch("experiment",{"policy.action_scale_rad":0.2})
+        with self.assertRaises(ValueError):
+            self.draft.build(preview=True,recipe_name="soberano_nueva_receta")
+
+    def test_copy_after_template_removed(self):
+        self.draft.patch("runtime",{"controller.kp":31.})
+        self.draft.save()
+        draft=ExperimentDraft(self.store,"soberano_static_residual")
+        self.store.remove_experiment("soberano_static_residual")
+        draft.save("renamed_copy")
+        restored=ExperimentDraft(self.store,"renamed_copy")
+        self.assertEqual(restored.data("runtime")["controller"]["kp"],31.)

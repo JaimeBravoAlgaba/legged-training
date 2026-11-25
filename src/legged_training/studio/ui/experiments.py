@@ -154,7 +154,14 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
 
     def check_sources(card):
         draft=card["draft"]
+        for path,widget,integer in card["numbers"]:
+            value=widget.value
+            if value is None or (integer and float(value)!=int(value)):
+                raise ConfigError(f"Valor inválido: {path}")
         for key in SELECTORS:
+            # An unsaved copy can retain a private ingredient whose original recipe was renamed.
+            if card["saved"] is None and draft.names[key]==f"{draft.names['experiment']}_{key}" and draft.names[key] not in store.names(GROUPS[key]):
+                continue
             if store.read(GROUPS[key],draft.names[key])!=draft.original[key]:
                 raise ConfigError(f"{draft.names[key]} cambió en Recursos. Usa Recargar ingredientes en el menú de la receta.")
         if card["saved"] and store.read("experiments",card["saved"])!=draft.original["experiment"]:
@@ -331,7 +338,6 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
                         run_display=str(display.value or "").strip() or default_run_name(cfg["robot"]["name"])
                         identity=jobs.start(m,experiment_path=spec,name=run_display,run_name=run_display,from_run=path,checkpoint=cp.value or "latest")
                         dialog.close()
-                        card["run_link"].set_text("Ver ejecución iniciada")
                         card["run_link"].props(f'href="/runs?job={identity}"')
                         card["run_link"].set_visibility(True)
                         ui.notify("Entrenamiento iniciado",type="positive")
@@ -349,6 +355,7 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
     def render_body(card):
         body=card["body"];body.clear()
         card["highlights"]={}
+        card["numbers"]=[]
         draft=card["draft"]
         with body:
             heading("layers","INGREDIENTES")
@@ -368,11 +375,15 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
                         detail=ui.label(ingredient_detail(draft,key)).classes("studio-muted recipe-detail")
                         def change(e,k=key,w=control,d=detail):
                             if not e.value or e.value==card["draft"].names[k]:return
+                            previous=clone_draft(card["draft"])
                             try:
                                 card["draft"].select(k,e.value)
                                 d.text=ingredient_detail(card["draft"],k);update(card)
                             except Exception as exc:
-                                w.value=card["draft"].names[k];error(card,exc)
+                                card["draft"].names[k]=previous.names[k]
+                                card["draft"].original[k]=previous.original[k]
+                                card["draft"].texts[k]=previous.texts[k]
+                                w.value=previous.names[k];error(card,exc)
                         control.on_value_change(change)
             ui.separator()
             heading("tune","ENTRENAMIENTO")
@@ -382,8 +393,9 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
                 with ui.column().classes("w-full gap-0") as box:
                     card["highlights"][path]=box
                     widget=ui.number(label,value=value,min=minimum,format="%.0f" if integer else "%.8g").props("outlined dense").classes("w-full")
+                    card["numbers"].append((path,widget,integer))
                     def change(e):
-                        if e.value is None:return
+                        if e.value is None or (integer and float(e.value)!=int(e.value)):return
                         try:
                             draft.patch("experiment",{path:int(e.value) if integer else float(e.value)})
                             update(card)
@@ -430,7 +442,7 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
                     card["name"]=ui.input(value=name).props('dense borderless aria-label="Nombre del experimento"').classes("recipe-name")
                     card["name"].tooltip("Nombre editable del YAML: letras, números, guiones y guiones bajos")
                     card["status"]=ui.badge("Guardado",color="grey-8").classes("text-caption")
-                    with ui.button(icon="more_vert").props("flat dense round size=sm"):
+                    with ui.button(icon="more_vert").props("flat dense round size=sm").classes("recipe-menu"):
                         with ui.menu() as menu:
                             ui.menu_item("Duplicar",on_click=lambda:duplicate(card))
                             ui.menu_item("Editar YAML",on_click=lambda:yaml_dialog(card))
@@ -454,7 +466,7 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
 
     with ui.row().classes("w-full items-center gap-2"):
         ui.button("Nuevo experimento",icon="add",on_click=lambda:open_dialog(True)).props("dense")
-        ui.button("Abrir",icon="folder_open",on_click=open_dialog).props("outline dense")
+        ui.button("Abrir",icon="folder_open",on_click=lambda:open_dialog()).props("outline dense")
         ui.button("Guardar todos",icon="save",on_click=save_all).props("outline dense")
         compare=ui.switch("Comparar",value=False)
         ui.space()

@@ -759,3 +759,17 @@ without a trained checkpoint:
 ```bash
 legged-train evaluate --experiment soberano_static_residual --nominal-only --episodes 32 --headless
 ```
+
+
+### Recipe workspace
+
+Experiments are now independent dockable recipe panels. Open several saved
+recipes or duplicate a draft; edit its name directly in the header. The four
+ingredient selectors link to their dedicated resource editors. Training
+parameters remain local, and advanced options are collapsed initially. The
+recipe YAML is available from the panel menu. The comparison switch highlights
+differences against the first open recipe. Saving or opening the training dialog
+automatically validates the recipe; there is no redundant Validate button.
+Training a draft preserves the other open recipes; the panel provides a link to
+the new run. Saved open recipes and dock arrangements are remembered in the
+browser; unsaved edits are session-local and protected by an unload warning.

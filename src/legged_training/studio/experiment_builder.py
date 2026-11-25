@@ -37,19 +37,20 @@ class ExperimentBuilder:
         changes = changes or {}
         if set(changes) - {"robot", "runtime", "scenario", "agent", "experiment"}:
             raise ConfigError("Unsupported override section")
-        base = self.store.path("experiments", experiment)
+        documents = documents or {}
+        base = self.store.path("experiments", experiment, must_exist="experiment" not in documents)
         recipe_name = recipe_name or experiment
         self.store.path("experiments", recipe_name, must_exist=False)
         selected = {
-            "robot": self.store.path("robots", robot),
-            "runtime": self.store.path("controllers", controller),
-            "scenario": self.store.path("scenarios", scenario),
-            "agent": self.store.path("agents", agent),
+            "robot": self.store.path("robots", robot, must_exist="robot" not in documents),
+            "runtime": self.store.path("controllers", controller, must_exist="runtime" not in documents),
+            "scenario": self.store.path("scenarios", scenario, must_exist="scenario" not in documents),
+            "agent": self.store.path("agents", agent, must_exist="agent" not in documents),
         }
         documents = documents or {}
         if set(documents) - {"experiment", *selected}:
             raise ConfigError("Unknown draft document")
-        sources = {key: documents.get(key, path.read_text(encoding="utf-8"))
+        sources = {key: documents[key] if key in documents else path.read_text(encoding="utf-8")
                    for key, path in {"experiment": base, **selected}.items()}
         sources = {key: ConfigStore.patch_text(text, changes.get(key, {})) if changes.get(key) else text
                    for key, text in sources.items()}
