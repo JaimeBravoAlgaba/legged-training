@@ -3,7 +3,9 @@ from contextlib import contextmanager
 from nicegui import ui
 
 
-def install_dock():
+def install_dock(workspace="runs"):
+    if workspace not in {"runs", "experiments"}:
+        raise ValueError("Unknown docking workspace")
     ui.add_head_html("""
 <style>
 .studio-dock {position:relative;width:100%;min-width:0;min-height:320px;
@@ -42,16 +44,19 @@ def install_dock():
 </style>
 <script>
 (() => {
- const key='legged-studio-dock-v2', oldKey='legged-studio-dock-v1', gap=7;
+ const workspace='__WORKSPACE__';
+ const key=workspace==='runs'?'legged-studio-dock-v2':'legged-studio-experiments-dock-v1', oldKey='legged-studio-dock-v1', gap=7;
  const root=()=>document.querySelector('.studio-dock');
  const layer=()=>root()?.querySelector(':scope > .studio-dock-layer');
  const panels=()=>Array.from(root()?.children||[]).filter(e=>e.matches('.studio-dock-panel'));
  const leaf=id=>({id}), split=(axis,ratio,a,b)=>({axis,ratio,a,b});
- const defaultTree=()=>split('x',.24,
+ const defaultTree=()=>workspace==='experiments'?split('x',.20,leaf('catalog'),
+   split('x',.68,split('y',.28,leaf('components'),leaf('parameters')),
+   split('y',.42,leaf('summary'),leaf('yaml')))):split('x',.24,
    split('y',.32,leaf('history'),split('y',.36,leaf('status'),leaf('results'))),
    split('x',.64,leaf('metrics'),leaf('console')));
  const read=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(_){return null}};
- const old=read(oldKey)||{};
+ const old=workspace==='runs'?(read(oldKey)||{}):{};
  let state=read(key)||{tree:defaultTree(),extras:old.extras||[],settings:old.settings||{}};
  let tree=state.tree, observer, mutation, raf=0, dragging=null, resizing=null, preview=null;
  let rects=new Map(), splitterRects=new Map();
@@ -252,7 +257,7 @@ def install_dock():
  window.leggedDock={init,apply:schedule,extras,settings,forget,reset};
 })();
 </script>
-""")
+""".replace("__WORKSPACE__", workspace))
 
 
 @contextmanager

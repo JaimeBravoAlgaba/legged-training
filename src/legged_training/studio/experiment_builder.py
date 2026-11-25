@@ -31,6 +31,7 @@ class ExperimentBuilder:
         agent: str,
         changes: dict[str, dict[str, Any]] | None = None,
         preview: bool = False,
+        documents: dict[str, str] | None = None,
     ) -> tuple[Path, dict]:
         changes = changes or {}
         if set(changes) - {"robot", "runtime", "scenario", "agent", "experiment"}:
@@ -42,14 +43,21 @@ class ExperimentBuilder:
             "scenario": self.store.path("scenarios", scenario),
             "agent": self.store.path("agents", agent),
         }
-        from legged_training.settings import load_yaml
-        robot_info = load_yaml(selected["robot"])
-        scenario_info = load_yaml(selected["scenario"])
-        if robot_info.get("name") != robot:
-            raise ConfigError("Robot YAML name does not match the selection")
-        if scenario_info.get("name") != scenario:
-            raise ConfigError("Scenario YAML name does not match the selection")
-        mode = load_yaml(selected["runtime"]).get("locomotion", {}).get("control_mode")
+        documents = documents or {}
+        if set(documents) - {"experiment", *selected}:
+            raise ConfigError("Unknown draft document")
+        sources = {key: documents.get(key, path.read_text(encoding="utf-8"))
+                   for key, path in {"experiment": base, **selected}.items()}
+        sources = {key: ConfigStore.patch_text(text, changes.get(key, {})) if changes.get(key) else text
+                   for key, text in sources.items()}
+        parsed = {key: self.store.validate(text) for key, text in sources.items()}
+        robot_name = parsed["robot"].get("name")
+        scenario_name = parsed["scenario"].get("name")
+        if not isinstance(robot_name, str) or not robot_name:
+            raise ConfigError("Robot must declare its logical name")
+        if not isinstance(scenario_name, str) or not scenario_name:
+            raise ConfigError("Scenario must declare its logical name")
+        mode = parsed["runtime"].get("locomotion", {}).get("control_mode")
         if mode not in {"static", "kinematic", "mpc"}:
             raise ConfigError("Controller must declare locomotion.control_mode")
         identifier = uuid.uuid4().hex[:12]
@@ -58,24 +66,22 @@ class ExperimentBuilder:
         files.mkdir(parents=True, exist_ok=False)
         try:
             for key, source in selected.items():
-                original = source.read_text(encoding="utf-8")
-                overridden = ConfigStore.patch_text(original, changes.get(key, {})) if changes.get(key) else original
+                overridden = sources[key]
                 self.store.validate(overridden)
                 (files / f"{key}.yaml").write_text(overridden, encoding="utf-8")
-            original = base.read_text(encoding="utf-8")
             # Replace the experiment's selectors; do not mutate its original.
             selection = {
                 "experiment.name": f"studio_{experiment}_{identifier}",
-                "robot.name": robot,
+                "robot.name": robot_name,
                 "robot.config": str(files / "robot.yaml"),
                 "controller.mode": mode,
                 "controller.config": str(files / "runtime.yaml"),
-                "scenario.name": scenario,
+                "scenario.name": scenario_name,
                 "scenario.config": str(files / "scenario.yaml"),
                 "agent.config": str(files / "agent.yaml"),
             }
             # Only replace schema sections after applying user experiment edits.
-            edited = ConfigStore.patch_text(original, changes.get("experiment", {}))
+            edited = sources["experiment"]
             from ruamel.yaml import YAML
             import io
             yaml = YAML()
@@ -83,7 +89,7 @@ class ExperimentBuilder:
             data = yaml.load(edited)
             # Scenario inline defaults from the template must not override a
             # completely different selected scenario configuration.
-            data["scenario"] = {"name": scenario, "config": str(files / "scenario.yaml")}
+            data["scenario"] = {"name": scenario_name, "config": str(files / "scenario.yaml")}
             for key, value in selection.items():
                 ConfigStore.set_nested(data, key, value)
             buf = io.StringIO()

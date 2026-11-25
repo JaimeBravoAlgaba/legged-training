@@ -25,7 +25,7 @@ def _start_ticks(pid: int) -> str | None:
 
 
 class JobService:
-    TYPES = {"assets", "smoke", "train", "play", "evaluate", "resume", "export"}
+    TYPES = {"assets", "smoke", "train", "finetune", "play", "evaluate", "resume", "export"}
 
     def __init__(self, root: Path = ROOT, environment: EnvironmentService | None = None):
         self.root = root.resolve()
@@ -50,7 +50,8 @@ class JobService:
               run_path: Path | None = None, name: str = "Experiment",
               steps: int = 100, episodes: int = 3, iterations: int | None = None,
               nominal_only: bool = False, teleop: bool = False,
-              livestream: bool = False, checkpoint: str = "latest") -> str:
+              livestream: bool = False, checkpoint: str = "latest",
+              from_run: Path | None = None, num_envs: int = 1, force: bool = False) -> str:
         if kind not in self.TYPES:
             raise ValueError("Unsupported job type")
         python = self.env.isaac_python()
@@ -76,9 +77,20 @@ class JobService:
             if not exp.is_relative_to((self.root / "outputs" / "studio_specs").resolve()) or not exp.is_file():
                 raise ValueError("Experiment must be a frozen Studio configuration")
             argv += ["--experiment", str(exp)]
+        if kind == "finetune":
+            source = Path(from_run).resolve() if from_run else None
+            if source is None or not source.is_relative_to((self.root / "outputs").resolve()) or not (source / "experiment.json").is_file():
+                raise ValueError("Fine-tuning requires a valid source run")
+            if checkpoint != "latest" and not __import__("re").fullmatch(r"model_\\d+\\.pt", checkpoint):
+                raise ValueError("Invalid checkpoint name")
+            from legged_training.checkpoint import select_checkpoint
+            select_checkpoint(source, checkpoint)
+            argv += ["--from-run", str(source), "--checkpoint", checkpoint]
+        if kind == "assets" and force:
+            argv.append("--force")
         if kind == "smoke":
-            argv += ["--num-envs", "1", "--steps", str(max(1, min(int(steps), 10000)))]
-        if kind == "train" and iterations is not None:
+            argv += ["--num-envs", str(max(1, min(int(num_envs), 10000))), "--steps", str(max(1, min(int(steps), 10000)))]
+        if kind in {"train", "finetune"} and iterations is not None:
             argv += ["--max-iterations", str(max(1, min(int(iterations), 1000000)))]
         if kind == "play":
             if nominal_only:
