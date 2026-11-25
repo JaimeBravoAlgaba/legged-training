@@ -29,7 +29,7 @@ def legacy_settings():
 
 
 @ui.page("/system")
-def installation():
+def installation(job: str = ""):
     shell("/system", "Sistema",
           "Studio funciona sin Isaac Sim; instala o verifica por separado el entorno de simulación.")
     service = EnvironmentService()
@@ -84,7 +84,7 @@ def installation():
                                 identity = jobs.start_maintenance(action)
                                 dialog.close()
                                 ui.notify(f"Mantenimiento iniciado: {identity}", type="positive")
-                                ui.navigate.to(f"/runs?job={identity}")
+                                ui.navigate.to(f"/system?job={identity}")
                             except Exception as exc:
                                 notify_error(exc)
                         ui.button("Ejecutar", on_click=start)
@@ -96,6 +96,9 @@ def installation():
                  "y utilizar el instalador del entorno de entrenamiento.").classes("studio-muted")
         ui.code("bash scripts/studio/bootstrap.sh\nbash scripts/studio/start.sh", language="bash")
 
+
+    from legged_training.studio.ui.job_monitor import job_monitor
+    job_monitor(jobs, lambda kind: kind.startswith("maintenance:"), selected=job, title="Historial de mantenimiento")
 
     env = service
     with ui.card().classes("studio-panel w-full"):

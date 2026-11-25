@@ -148,7 +148,7 @@ def controllers():
 
 @ui.page("/environments")
 def environments():
-    shell("/environments", "Entornos", "Escenarios, terrenos y referencias.")
+    shell("/environments", "Escenarios", "Biblioteca compartida de terrenos y referencias.")
     configuration_editor("scenarios")
 
 
@@ -156,3 +156,9 @@ def environments():
 def robots():
     shell("/robots", "Robots", "Modelos y configuraciones físicas. Valida cada nuevo modelo antes de simular.")
     configuration_editor("robots")
+
+
+@ui.page("/agents")
+def agents():
+    shell("/agents", "Agentes PPO", "Biblioteca compartida de arquitecturas y parámetros de optimización.")
+    configuration_editor("agents")

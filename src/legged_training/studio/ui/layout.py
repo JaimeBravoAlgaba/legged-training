@@ -4,13 +4,21 @@ from __future__ import annotations
 from nicegui import ui
 
 NAV = [
-    ("/robots", "precision_manufacturing", "Robots"),
-    ("/controllers", "tune", "Controladores"),
-    ("/environments", "terrain", "Entornos"),
-    ("/experiments", "science", "Experimentos"),
-    ("/runs", "monitor_heart", "Ejecuciones"),
-    ("/git", "account_tree", "Git"),
-    ("/system", "settings", "Sistema"),
+    ("ESPACIO DE TRABAJO", [
+        ("/experiments", "science", "Experimentos"),
+        ("/runs", "monitor_heart", "Ejecuciones"),
+        ("/simulation", "smart_toy", "Simulación"),
+    ]),
+    ("RECURSOS", [
+        ("/robots", "precision_manufacturing", "Robots"),
+        ("/controllers", "tune", "Controladores"),
+        ("/environments", "terrain", "Escenarios"),
+        ("/agents", "model_training", "Agentes PPO"),
+    ]),
+    ("DESARROLLO", [
+        ("/git", "account_tree", "Git"),
+        ("/system", "settings", "Sistema"),
+    ]),
 ]
 
 
@@ -26,7 +34,7 @@ def shell(active: str, title: str, subtitle: str = ""):
     .studio-nav { background:#0b0f15!important; border-right:1px solid #29313d;
       padding:10px 6px!important; }
     .studio-nav .q-btn { width:100%; min-height:40px; border-radius:8px; color:#94a2b8; }
-    .q-drawer--mini .studio-nav .q-btn .block { display:none; }
+    .q-drawer--mini .studio-nav .q-btn .block, .q-drawer--mini .studio-nav .studio-nav-group { display:none; }
     .studio-nav .nav-active { color:#9fb0ff!important; background:#222c50!important; }
     .studio-main { padding:26px 30px 50px; width:100%; max-width:none; gap:20px; }
     .studio-panel { background:#181f2a!important; border:1px solid #303947!important;
@@ -71,14 +79,16 @@ def shell(active: str, title: str, subtitle: str = ""):
         ui.timer(0.1, restore_sidebar, once=True)
         ui.button(icon="menu", on_click=toggle).props("flat dense").classes("w-full")
         with ui.column().classes("gap-2 w-full"):
-            for index, (path, icon, label) in enumerate(NAV):
-                if index in (3, 5):
+            for index, (group, items) in enumerate(NAV):
+                if index:
                     ui.separator()
-                button = ui.button(label, icon=icon, on_click=lambda path=path: ui.navigate.to(path)).props("flat align=left")
-                if path == active:
-                    button.classes("nav-active")
-                with button:
-                    ui.tooltip(label)
+                ui.label(group).classes("studio-nav-group studio-muted").style("font-size:10px;letter-spacing:.7px;padding:4px 8px 0")
+                for path, icon, label in items:
+                    button = ui.button(label, icon=icon, on_click=lambda path=path: ui.navigate.to(path)).props("flat align=left")
+                    if path == active:
+                        button.classes("nav-active")
+                    with button:
+                        ui.tooltip(label)
     with ui.footer().classes("studio-footer items-center justify-between"):
         ui.label("STUDIO  ·  LOCAL WORKSPACE")
         ui.label("YAML SOURCE OF TRUTH    ·    ISAAC SIM RUNS EXTERNALLY")

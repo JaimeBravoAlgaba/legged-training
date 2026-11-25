@@ -17,7 +17,7 @@ def main(argv=None) -> int:
     except ImportError as exc:
         parser.error("NiceGUI is not installed; run: bash scripts/studio/bootstrap.sh")
     # Register @ui.page routes. No simulator import occurs here.
-    from .ui import catalog, experiments, git, results, runs, system  # noqa: F401
+    from .ui import catalog, experiments, git, results, runs, simulation, system  # noqa: F401
     ui.run(host=args.host, port=args.port, show=False, reload=False, title="Legged Training Studio",
            favicon="🤖")
     return 0
