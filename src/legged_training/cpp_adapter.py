@@ -12,7 +12,7 @@ import numpy as np
 
 class CppBatchAdapter:
     def __init__(self, urdf_path: str, semantics_path: str, runtime_yaml: str,
-                 num_envs: int, dof: int, device, effort_limit: float):
+                 num_envs: int, dof: int, device, effort_limit: float, *, require_gait: bool = False):
         try:
             import legged_runtime
         except ImportError as exc:
@@ -37,6 +37,11 @@ class CppBatchAdapter:
         self.had_command = torch.zeros(num_envs, dtype=torch.bool, device=device)
         self.failed = torch.zeros(num_envs, dtype=torch.bool, device=device)
         self.last_timing = {}
+        self.require_gait = require_gait
+        self.gait_phase = torch.zeros((num_envs, 4), device=device)
+        self.nominal_contacts = torch.ones_like(self.gait_phase)
+        self.last_torque = torch.zeros(shape, device=device)
+        self.torque_saturated = torch.zeros(shape, dtype=torch.bool, device=device)
 
     @staticmethod
     def cpu(value):
@@ -52,6 +57,10 @@ class CppBatchAdapter:
             self.last_q[indices] = 0
             self.last_dq[indices] = 0
             self.last_ff[indices] = 0
+            self.gait_phase[indices] = 0
+            self.nominal_contacts[indices] = 1
+            self.last_torque[indices] = 0
+            self.torque_saturated[indices] = False
 
     def step(self, *, time_s: float, q, dq, base_pos, base_rpy, base_vel, base_ang_vel,
              feet, contacts, cmd_vel, residual_q, reset_indices=()):
@@ -68,6 +77,11 @@ class CppBatchAdapter:
         converted = {k: torch.from_numpy(v).to(device=self.device)
                      for k, v in data.items()}
         t3 = time.perf_counter()
+        if self.require_gait and not {"gait_phase", "nominal_contacts"} <= converted.keys():
+            raise RuntimeError("Residual V2 requires updated legged-runtime-cpp Python bindings; rebuild them")
+        if self.require_gait:
+            self.gait_phase.copy_(converted["gait_phase"])
+            self.nominal_contacts.copy_(converted["nominal_contacts"])
         updated = converted["updated"].bool()
         valid = converted["valid"].bool()
         failed = updated & ~valid
@@ -84,9 +98,11 @@ class CppBatchAdapter:
         torque = (self.last_ff
                   + self.last_kp * (self.last_q - q)
                   + self.last_kd * (self.last_dq - dq))
+        self.torque_saturated = (torque.abs() >= self.effort_limit) & (self.had_command & ~self.failed)[:, None]
         torque = torch.clamp(torque, -self.effort_limit, self.effort_limit)
         torque = torch.where((self.had_command & ~self.failed)[:, None],
                              torque, torch.zeros_like(torque))
+        self.last_torque = torque
         self.last_timing = {
             "gpu_to_cpu_s": t1 - t0,
             "cpp_batch_s": t2 - t1,

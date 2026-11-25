@@ -647,3 +647,25 @@ The residual actor outputs 12 normalized actions in [-1,1]; the Python bridge sc
 - The new project has no effect on `legged-ros2`, the physical motors or Pedro's development branches.
 
 Official documentation: https://isaac-sim.github.io/IsaacLab/v2.3.2/source/tutorials/03_envs/create_direct_rl_env.html
+
+
+### Soberano residual V2 (experimental)
+
+Select `soberano_static_residual_v2` in Studio. V1 remains available.
+V2 retains the same joint-position residual and HybridPD, uses a fixed
+68-value contract (including native gait phase and nominal contacts), 12
+actions, a 0.05 rad scale, near-zero actor initialization and native RSL-RL
+normalization. The ONNX export embeds the actor normalizer.
+Rebuild legged-runtime-cpp Python bindings after pulling its main branch
+(new batch keys `gait_phase` and `nominal_contacts`). Before the first
+scheduler tick after reset, phase is zero and planned contact is stance;
+subsequent observations use the last completed native plan.
+V2 reward weights and sigmas are in the experiment YAML. The -100 physical
+termination cost is experimental and not multiplied by dt. Controller
+faults are logged separately; they terminate but do not receive this cost.
+Termination reasons can overlap; the timeout count excludes failures.
+
+Start with a nominal smoke/evaluation and a short diagnostic run before
+using 128 environments and 1000 iterations. The physical baseline and
+convergence must be verified in Isaac Lab; offline CI cannot establish
+either. V1 and V2 checkpoints are not interchangeable.

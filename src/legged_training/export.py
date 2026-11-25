@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from .contracts import ACTION_DIM, OBSERVATION_DIM, observation_contract
+from .contracts import ACTION_DIM, observation_contract, observation_version
 from .checkpoint import select_checkpoint
 
 
@@ -21,18 +21,20 @@ def export_onnx(run: Path, checkpoint_name: str = "latest") -> Path:
     from .settings import load_yaml, write_json
 
     a = load_yaml(agent)
-    if a.get("empirical_normalization"):
-        raise NotImplementedError("Export of actor with empirical normalization is not yet supported")
+    effective = json.loads((run / "experiment.json").read_text(encoding="utf-8"))
+    contract = observation_contract(observation_version(effective))
+    dim = contract["total_dim"]
     import importlib.metadata
     version = importlib.metadata.version("rsl-rl-lib")
     if int(version.split(".")[0]) != 3:
         raise RuntimeError(f"ONNX export requires RSL-RL 3.x, got {version}")
     policy_params = {k: v for k, v in a["policy"].items() if k != "class_name"}
-    if policy_params.get("actor_obs_normalization", False):
-        raise NotImplementedError("Actor normalization export requires explicit normalizer integration")
+    if a.get("empirical_normalization") is not None:
+        for key in ("actor_obs_normalization", "critic_obs_normalization"):
+            policy_params.setdefault(key, bool(a["empirical_normalization"]))
     # RSL-RL 3.x constructs ActorCritic from an observation dictionary,
     # observation-group mapping and action count (not v2's integer dimensions).
-    template = {"policy": torch.zeros((1, OBSERVATION_DIM), dtype=torch.float32)}
+    template = {"policy": torch.zeros((1, dim), dtype=torch.float32)}
     obs_groups = a.get("obs_groups", {"policy": ["policy"], "critic": ["policy"]})
     model = ActorCritic(template, obs_groups, ACTION_DIM, **policy_params).eval()
     saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
@@ -48,10 +50,10 @@ def export_onnx(run: Path, checkpoint_name: str = "latest") -> Path:
         def forward(self, obs):
             # Direct actor MLP consumes the flattened policy group (one 52-vector).
             # This avoids embedding TensorDict operations into the ONNX graph.
-            return self.actor.actor(obs)
+            return self.actor.actor(self.actor.actor_obs_normalizer(obs))
 
     wrapper = Inference(model).eval()
-    sample = torch.randn(4, OBSERVATION_DIM)
+    sample = torch.randn(4, dim)
     dest = run / "export"
     dest.mkdir(exist_ok=True)
     filename = dest / "policy.onnx"
@@ -70,9 +72,9 @@ def export_onnx(run: Path, checkpoint_name: str = "latest") -> Path:
     if max_error > 1e-5:
         raise RuntimeError(f"ONNX/PyTorch mismatch: max error {max_error:.3g}")
     snapshot = json.loads((run / "manifest.json").read_text(encoding="utf-8"))
-    effective = json.loads((run / "experiment.json").read_text(encoding="utf-8"))
     write_json(dest / "deployment_manifest.json", {
-        **observation_contract(),
+        **contract,
+        "normalization_embedded": bool(policy_params.get("actor_obs_normalization", False)),
         "checkpoint": checkpoint.name,
         "max_onnx_parity_error": max_error,
         "action_scale_rad": float(effective["policy"]["action_scale_rad"]),

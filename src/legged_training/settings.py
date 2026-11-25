@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 from typing import Any
@@ -77,14 +78,32 @@ def load_experiment(name: str, root: Path = ROOT, *,
             raise SettingsError(f"Missing or invalid {section} section")
     if cfg["controller"].get("mode") not in {"kinematic", "static", "mpc"}:
         raise SettingsError("controller.mode must be kinematic, static or mpc")
-    from .contracts import OBSERVATION_FIELDS
+    from .contracts import observation_fields, observation_version
     obs = cfg.get("observations", {})
-    expected_order = [name for name, _ in OBSERVATION_FIELDS]
+    try:
+        version = observation_version(cfg)
+    except ValueError as exc:
+        raise SettingsError(str(exc)) from exc
+    expected_order = [name for name, _ in observation_fields(version)]
     if obs.get("actor") != expected_order:
         raise SettingsError(f"Actor observation contract must match canonical order: {expected_order}")
     reward_keys = {"velocity_tracking", "yaw_tracking", "upright", "height_tracking", "residual_penalty", "residual_rate_penalty"}
+    if version == 2:
+        reward_keys |= {"torque_penalty", "termination_penalty", "sigmas"}
     if set(cfg["rewards"]) != reward_keys:
-        raise SettingsError(f"Reward terms must be exactly {sorted(reward_keys)} in V1")
+        raise SettingsError(f"Reward terms must be exactly {sorted(reward_keys)} in V{version}")
+    if version == 2:
+        rewards = cfg["rewards"]
+        sigmas = rewards["sigmas"]
+        positive = {"velocity_tracking", "yaw_tracking", "upright", "height_tracking"}
+        if not isinstance(sigmas, dict) or set(sigmas) != positive:
+            raise SettingsError("V2 requires four tracking sigmas")
+        if any(not math.isfinite(float(v)) or float(v) <= 0 for v in sigmas.values()):
+            raise SettingsError("Tracking sigmas must be finite and positive")
+        for key in reward_keys - {"sigmas"}:
+            val = float(rewards[key])
+            if not math.isfinite(val) or (val < 0 if key in positive else val > 0):
+                raise SettingsError(f"Invalid reward weight: {key}")
     if set(cfg["termination"]) != {"min_height_m", "max_tilt_rad"}:
         raise SettingsError("Unknown/missing termination limits")
     if float(cfg["termination"]["min_height_m"]) <= 0 or float(cfg["termination"]["max_tilt_rad"]) <= 0:

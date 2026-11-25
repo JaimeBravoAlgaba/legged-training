@@ -16,6 +16,17 @@ class SettingsTest(unittest.TestCase):
             "/base_link/base_link",
         )
 
+    def test_residual_v2(self):
+        from legged_training.contracts import observation_version
+        cfg = load_experiment("soberano_static_residual_v2")
+        self.assertEqual(observation_version(cfg), 2)
+        self.assertEqual(cfg["observations"]["actor"], [v["name"] for v in observation_contract(2)["fields"]])
+        self.assertEqual(cfg["policy"]["action_scale_rad"], .05)
+        self.assertEqual(cfg["rewards"]["termination_penalty"], -100.)
+        self.assertEqual(cfg["simulation"]["num_envs"], 128)
+        self.assertTrue(load_yaml(cfg["_paths"]["agent"])["policy"]["actor_obs_normalization"])
+        self.assertEqual(observation_version(load_experiment("soberano_static_flat")), 1)
+
     def test_invalid(self):
         with self.assertRaises(SettingsError):
             load_experiment("not_an_experiment")

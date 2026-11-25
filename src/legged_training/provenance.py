@@ -7,7 +7,7 @@ import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
 
-from .contracts import observation_contract
+from .contracts import observation_contract, observation_version
 from .settings import ROOT, load_yaml, write_json
 
 
@@ -29,7 +29,7 @@ def initialize_run(cfg: dict, src: Path) -> Path:
         raise FileExistsError(folder)
     folder.mkdir()
     write_json(folder / "experiment.json", {k: v for k, v in cfg.items() if not k.startswith("_")})
-    write_json(folder / "observation_contract.json", observation_contract())
+    write_json(folder / "observation_contract.json", observation_contract(observation_version(cfg)))
     snapshots = folder / "configs"
     snapshots.mkdir()
     for name, path in cfg["_paths"].items():

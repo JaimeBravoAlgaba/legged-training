@@ -63,6 +63,8 @@ class StaticResidualEnvCfg(DirectRLEnvCfg):
     foot_body_names: tuple[str, ...] = ("FL_foot", "FR_foot", "RL_foot", "RR_foot")
     action_scale_rad: float = 0.10
     effort_limit_nm: float = 30.0
+    observation_version: int = 1
+    ground_z_m: float = 0.0
     base_height_m: float = 0.378
     foot_radius_m: float = 0.028
 
@@ -106,8 +108,13 @@ class StaticResidualEnv(DirectRLEnv):
         self._manual_commands_enabled = False
         self._pending_resets: list[int] = []
         self._last_failure = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        self._last_sample_step = -1
+        self._raw_saturation = torch.zeros_like(self._actions, dtype=torch.bool)
+        self._last_end = torch.zeros((self.num_envs, 4), dtype=torch.bool, device=self.device)
+        self._end_counts = torch.zeros(2, device=self.device)
         self.adapter = CppBatchAdapter(cfg.urdf_path, cfg.semantics_path, cfg.runtime_yaml,
-                                       self.num_envs, ACTION_DIM, self.device, cfg.effort_limit_nm)
+                                       self.num_envs, ACTION_DIM, self.device, cfg.effort_limit_nm,
+                                       require_gait=cfg.observation_version == 2)
 
     def _setup_scene(self):
         trace = os.environ.get("LEGGED_DEBUG_STARTUP") == "1"
@@ -203,12 +210,13 @@ class StaticResidualEnv(DirectRLEnv):
             self._commands[0, i] = torch.clamp(command[i], low, high)
 
     def _pre_physics_step(self, actions: torch.Tensor):
+        self._raw_saturation = actions.abs() > 1.0
         self._actions = torch.clamp(actions, -1.0, 1.0).clone()
         self._action_change = self._actions - self._previous_actions
         self._previous_actions = self._actions.clone()
         interval = max(1, round(float(self.cfg.experiment["scenario"]["resample_s"]) /
                                  (self.cfg.decimation * self.cfg.sim.dt)))
-        if not self._manual_commands_enabled and int(self.common_step_counter) % interval == 0:
+        if self.cfg.observation_version == 1 and not self._manual_commands_enabled and int(self.common_step_counter) % interval == 0:
             self._sample_commands(torch.arange(self.num_envs, device=self.device))
 
     def _state_tensors(self):
@@ -264,7 +272,25 @@ class StaticResidualEnv(DirectRLEnv):
         base_v_b = quat_apply_inverse(quat, data.root_lin_vel_w)
         base_w_b = quat_apply_inverse(quat, data.root_ang_vel_w)
         gravity_b = data.projected_gravity_b
-        q, dq, _, _, _, _, _, contacts, _ = self._state_tensors()
+        q, dq, _, _, _, _, _, contacts, cmd = self._state_tensors()
+        if self.cfg.observation_version == 2:
+            # Resample before inference, never between the observation and its action.
+            step = int(self.common_step_counter)
+            interval = max(1, round(float(self.cfg.experiment["scenario"]["resample_s"]) / self.step_dt))
+            if not self._manual_commands_enabled and step % interval == 0 and step != self._last_sample_step:
+                self._sample_commands(torch.arange(self.num_envs, device=self.device))
+                self._last_sample_step = step
+            phase = 2.0 * math.pi * self.adapter.gait_phase
+            height = (data.root_pos_w[:, 2] - self.scene.env_origins[:, 2]).unsqueeze(1)
+            target = cmd[:, 5:6] + self.cfg.ground_z_m
+            obs = torch.cat((base_v_b, base_w_b, gravity_b, height,
+                             q - self._default_q, dq, contacts,
+                             self._commands, target, cmd[:, 3:5],
+                             phase.sin(), phase.cos(), self.adapter.nominal_contacts,
+                             self._previous_actions), dim=-1)
+            if obs.shape[1] != self.cfg.observation_space:
+                raise RuntimeError("V2 observation dimension mismatch")
+            return {"policy": obs}
         obs = torch.cat((
             base_v_b, base_w_b, gravity_b, self._commands,
             q - self._default_q, dq, contacts, self._previous_actions,
@@ -289,6 +315,8 @@ class StaticResidualEnv(DirectRLEnv):
                  + float(w["height_tracking"]) * height
                  + float(w["residual_penalty"]) * torch.sum(self._actions**2, dim=1)
                  + float(w["residual_rate_penalty"]) * torch.sum(self._action_change**2, dim=1))
+        if self.cfg.observation_version == 2:
+            return self._rewards_v2(d, vel_b, ang_b, z, w)
         if getattr(self, "_studio_metrics_enabled", False):
             # RSL-RL aggregates extras["log"] over rollout steps; use fresh GPU
             # scalar tensors and avoid explicit .item() / .cpu() in this path.
@@ -324,6 +352,60 @@ class StaticResidualEnv(DirectRLEnv):
         # Integrate over the control time to keep reward scale episode-length independent.
         return score * (self.cfg.decimation * self.cfg.sim.dt)
 
+    def _rewards_v2(self, data, vel_b, ang_b, z, w):
+        dt = self.step_dt
+        sigma = w["sigmas"]
+        target_height = self.cfg.base_height_m - self.cfg.foot_radius_m + self.cfg.ground_z_m
+        # The current motion command has zero roll/pitch (same as _state_tensors).
+        # Keep the gravity target explicit and identical to the command convention.
+        gravity_error = data.projected_gravity_b.clone()
+        gravity_error[:, 2] += 1.0
+        dv = self._commands[:, :2] - vel_b[:, :2]
+        dw = self._commands[:, 2] - ang_b[:, 2]
+        dh = target_height - z
+        terms = {
+            "velocity_tracking": torch.exp(-dv.square().sum(dim=1) / sigma["velocity_tracking"]**2),
+            "yaw_tracking": torch.exp(-dw.square() / sigma["yaw_tracking"]**2),
+            "upright": torch.exp(-gravity_error.square().sum(dim=1) / sigma["upright"]**2),
+            "height_tracking": torch.exp(-dh.square() / sigma["height_tracking"]**2),
+            "residual_penalty": self._actions.square().sum(dim=1),
+            "residual_rate_penalty": (self._action_change * self.cfg.action_scale_rad / dt).square().sum(dim=1),
+            "torque_penalty": self.adapter.last_torque.square().sum(dim=1),
+        }
+        weighted = {key: value * float(w[key]) * dt for key, value in terms.items()}
+        physical = (self._last_end[:, 0] | self._last_end[:, 1]) & ~self._last_end[:, 2]
+        weighted["termination_penalty"] = physical.float() * float(w["termination_penalty"])
+        reward = sum(weighted.values())
+        if getattr(self, "_studio_metrics_enabled", False):
+            tilt = torch.acos(torch.clamp(-data.projected_gravity_b[:, 2], -1., 1.))
+            residual = self._actions * self.cfg.action_scale_rad
+            torque = self.adapter.last_torque
+            self._end_counts += torch.stack((self._last_end.any(dim=1).sum(), self._last_end[:, 3].sum())).float()
+            log = {
+                "Learning/mean_step_reward": reward.mean(),
+                "Locomotion/vx_abs_error_mps": dv[:, 0].abs().mean(),
+                "Locomotion/vy_abs_error_mps": dv[:, 1].abs().mean(),
+                "Locomotion/wz_abs_error_radps": dw.abs().mean(),
+                "Locomotion/height_abs_error_m": dh.abs().mean(),
+                "Locomotion/mean_step_tilt_rms_rad": tilt.square().mean().sqrt(),
+                "Locomotion/orientation_error": gravity_error.norm(dim=1).mean(),
+                "Residual/commanded_rms_rad": residual.square().mean().sqrt(),
+                "Residual/commanded_max_abs_rad": residual.abs().max(),
+                "Residual/raw_action_saturated_fraction": self._raw_saturation.float().mean(),
+                "Effort/target_rms_Nm": torque.square().mean().sqrt(),
+                "Effort/target_max_abs_Nm": torque.abs().max(),
+                "Effort/target_saturated_fraction": self.adapter.torque_saturated.float().mean(),
+                "Termination/completed_fraction_cumulative": self._end_counts[1] / self._end_counts[0].clamp_min(1),
+            }
+            for index, name in enumerate(("low_height", "tilt", "controller_failure", "timeout")):
+                log["Termination/" + name + "_fraction_per_step"] = self._last_end[:, index].float().mean()
+            for key, value in weighted.items():
+                log["Reward/" + key] = value.mean()
+            for key in ("cpp_batch", "gpu_to_cpu", "cpu_to_gpu"):
+                log["Timing/" + key + "_ms"] = float(self.adapter.last_timing.get(key + "_s", 0)) * 1000
+            self.extras["log"] = log
+        return reward
+
     def _get_dones(self):
         pos = self.robot.data.root_pos_w
         tilt = torch.acos(torch.clamp(-self.robot.data.projected_gravity_b[:, 2], -1.0, 1.0))
@@ -332,7 +414,9 @@ class StaticResidualEnv(DirectRLEnv):
         too_tilted = tilt > float(limits["max_tilt_rad"])
         invalid = self._last_failure
         time_out = self.episode_length_buf >= self.max_episode_length - 1
-        return too_low | too_tilted | invalid, time_out
+        terminated = too_low | too_tilted | invalid
+        self._last_end = torch.stack((too_low, too_tilted, invalid, time_out & ~terminated), dim=1)
+        return terminated, time_out
 
     def _reset_idx(self, env_ids: Sequence[int] | None):
         if env_ids is None:
@@ -349,6 +433,9 @@ class StaticResidualEnv(DirectRLEnv):
             ids = env_ids.tolist() if hasattr(env_ids, "tolist") else list(env_ids)
             self._pending_resets.extend(int(x) for x in ids)
             self._previous_actions[env_ids] = 0
+            self._actions[env_ids] = 0
+            self._raw_saturation[env_ids] = False
+            self.adapter.reset(ids)
             self._action_change[env_ids] = 0
             self._last_failure[env_ids] = False
             if self._manual_commands_enabled:

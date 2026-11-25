@@ -20,6 +20,39 @@ OBSERVATION_FIELDS = (
 OBSERVATION_DIM = sum(size for _, size in OBSERVATION_FIELDS)
 ACTION_DIM = 12
 
+OBSERVATION_FIELDS_V2 = (
+    ("base_linear_velocity_b", 3),
+    ("base_angular_velocity_b", 3),
+    ("projected_gravity_b", 3),
+    ("base_height", 1),
+    ("joint_position_offset", 12),
+    ("joint_velocity", 12),
+    ("measured_contacts", 4),
+    ("command_velocity_b", 3),
+    ("command_height", 1),
+    ("command_orientation", 2),
+    ("gait_phase_sin", 4),
+    ("gait_phase_cos", 4),
+    ("nominal_contacts", 4),
+    ("previous_residual_action", 12),
+)
+LIMB_ORDER = ("front_left", "front_right", "rear_left", "rear_right")
+
+
+def observation_fields(version: int = 1):
+    if version == 1:
+        return OBSERVATION_FIELDS
+    if version == 2:
+        return OBSERVATION_FIELDS_V2
+    raise ValueError(f"Unsupported observation contract V{version}")
+
+
+def observation_version(cfg: dict) -> int:
+    version = cfg.get("observations", {}).get("version", 1)
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError(f"Unsupported observation contract V{version}")
+    return version
+
 
 def canonical_joint_names(urdf_path: str | Path) -> tuple[str, ...]:
     """Match lexically sorted movable joint names of RobotModel."""
@@ -48,7 +81,17 @@ def to_residual(actions, scale: float, max_q: float):
     return np.clip(a, -1, 1) * scale
 
 
-def observation_contract() -> dict:
-    return {"version": 1, "fields": [{"name": n, "size": s} for n, s in OBSERVATION_FIELDS],
-            "total_dim": OBSERVATION_DIM, "action_dim": ACTION_DIM,
-            "action": {"name": "delta_q", "unit": "rad", "order": "canonical_joint_names"}}
+def observation_contract(version: int = 1) -> dict:
+    fields = observation_fields(version)
+    result = {"version": version, "fields": [{"name": n, "size": s} for n, s in fields],
+              "total_dim": sum(s for _, s in fields), "action_dim": ACTION_DIM,
+              "action": {"name": "delta_q", "unit": "rad", "order": "canonical_joint_names"}}
+    if version == 2:
+        units = ("m/s", "rad/s", "1", "m", "rad", "rad/s", "bool",
+                 "m/s,m/s,rad/s", "m", "rad,rad", "1", "1", "bool", "1")
+        for field, unit in zip(result["fields"], units):
+            field["unit"] = unit
+        result["limb_order"] = list(LIMB_ORDER)
+        result["height_convention"] = "base root above local ground; target includes runtime ground_z_O"
+        result["gait_timing"] = "latest completed nominal scheduler update; reset uses stance/zero phase until first tick"
+    return result

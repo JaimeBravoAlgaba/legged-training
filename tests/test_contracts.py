@@ -16,6 +16,17 @@ class ContractsTest(unittest.TestCase):
         self.assertEqual(OBSERVATION_DIM, 52)
         self.assertEqual(sum(x["size"] for x in observation_contract()["fields"]), 52)
 
+    def test_v2_contract(self):
+        from legged_training.contracts import observation_version
+        v2 = observation_contract(2)
+        self.assertEqual(v2["total_dim"], 68)
+        self.assertEqual(v2["action_dim"], 12)
+        self.assertEqual(v2["limb_order"], ["front_left", "front_right", "rear_left", "rear_right"])
+        self.assertEqual(v2["fields"][-1]["name"], "previous_residual_action")
+        self.assertEqual(observation_version({}), 1)
+        with self.assertRaises(ValueError):
+            observation_version({"observations": {"version": 3}})
+
     def test_joint_names(self):
         with tempfile.TemporaryDirectory() as temp:
             p = Path(temp) / "test.urdf"

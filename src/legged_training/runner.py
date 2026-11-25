@@ -14,7 +14,7 @@ from rsl_rl.runners import OnPolicyRunner
 
 from . import TASK_ID
 from .assets import prepare_asset
-from .contracts import OBSERVATION_DIM, ACTION_DIM, canonical_joint_names, observation_contract
+from .contracts import OBSERVATION_DIM, ACTION_DIM, canonical_joint_names, observation_contract, observation_version
 from .envs.static_residual_env import StaticResidualEnvCfg
 from .provenance import initialize_run
 from .checkpoint import select_checkpoint
@@ -28,6 +28,9 @@ def make_environment(cfg: dict, src: Path, *, interactive: bool = False):
     usd = prepare_asset(cfg, src)
     r = cfg["_robot"]
     env_cfg = StaticResidualEnvCfg()
+    env_cfg.observation_version = observation_version(cfg)
+    env_cfg.observation_space = observation_contract(env_cfg.observation_version)["total_dim"]
+    env_cfg.ground_z_m = float(load_yaml(cfg["_paths"]["runtime"])["locomotion"].get("ground_z_O", 0.0))
     sim = cfg["simulation"]
     env_cfg.scene.num_envs = int(sim["num_envs"])
     env_cfg.sim.dt = 1.0 / float(sim["physics_hz"])
@@ -97,7 +100,7 @@ def execute(args, cfg: dict, src: Path, *, app=None):
                 _, reward, terminated, truncated, _ = env.step(actions)
                 if not torch.all(torch.isfinite(reward)):
                     raise RuntimeError(f"Non-finite reward at smoke step {i}")
-                failures += int(env.unwrapped._last_failure.sum().item())
+                failures += int(env.unwrapped._last_end[:, 2].sum().item())
                 finished += int((terminated | truncated).sum().item())
                 totals.append(float(reward.mean().item()))
             result = {"steps": args.steps, "num_envs": env.unwrapped.num_envs,
@@ -128,11 +131,18 @@ def execute(args, cfg: dict, src: Path, *, app=None):
     runner = None if baseline else OnPolicyRunner(wrapped, train_cfg, log_dir=str(run), device=device)
     checkpoint = None
     try:
+        if args.command == "train" and observation_version(cfg) == 2:
+            last = [m for m in runner.alg.policy.actor.modules() if isinstance(m, torch.nn.Linear)][-1]
+            torch.nn.init.zeros_(last.weight)
+            torch.nn.init.zeros_(last.bias)
         if args.command in ("resume", "evaluate", "play") and not baseline:
             checkpoint = select_checkpoint(run, args.checkpoint)
             runner.load(str(checkpoint))
             print(f"Loaded checkpoint: {checkpoint}")
         if args.command == "finetune":
+            source_cfg = json.loads((Path(args.from_run) / "experiment.json").read_text())
+            if observation_version(source_cfg) != observation_version(cfg):
+                raise ValueError("Cannot fine-tune across observation contracts V1/V2")
             original = select_checkpoint(args.from_run, args.checkpoint)
             runner.load(str(original), load_optimizer=False)
             # RSL-RL load() restores the checkpoint iteration even when it skips
@@ -147,7 +157,7 @@ def execute(args, cfg: dict, src: Path, *, app=None):
                 raise ValueError("resume requires a positive iteration count")
             publish_run(run, command=args.command, start_iteration=int(runner.current_learning_iteration),
                         iterations=int(iterations), transitions_per_iteration=int(train_cfg["num_steps_per_env"]) * int(wrapped.num_envs))
-            runner.learn(num_learning_iterations=int(iterations), init_at_random_ep_len=True)
+            runner.learn(num_learning_iterations=int(iterations), init_at_random_ep_len=observation_version(cfg) == 1)
             print(f"Run output: {run}")
         elif args.command == "play" and args.teleop == "keyboard":
             if app is None:
@@ -170,6 +180,7 @@ def execute(args, cfg: dict, src: Path, *, app=None):
             reward_sum = 0.0
             steps = 0
             fallen = 0
+            end_counts = [0, 0, 0, 0]
             from isaaclab.utils.math import quat_apply_inverse
             sums = {"vx_abs_error": 0.0, "vy_abs_error": 0.0, "wz_abs_error": 0.0,
                     "tilt_rms_rad": 0.0, "height_abs_error_m": 0.0,
@@ -191,11 +202,14 @@ def execute(args, cfg: dict, src: Path, *, app=None):
                     sums["wz_abs_error"] += float(torch.abs(ang_b[:, 2] - u._commands[:, 2]).mean().item())
                     tilt = torch.acos(torch.clamp(-d.projected_gravity_b[:, 2], -1., 1.))
                     sums["tilt_rms_rad"] += float(torch.square(tilt).mean().item())
-                    height_err = torch.abs(d.root_pos_w[:, 2] - u.scene.env_origins[:, 2] - u.cfg.base_height_m)
+                    target_height = u.cfg.base_height_m if u.cfg.observation_version == 1 else u.cfg.base_height_m - u.cfg.foot_radius_m + u.cfg.ground_z_m
+                    height_err = torch.abs(d.root_pos_w[:, 2] - u.scene.env_origins[:, 2] - target_height)
                     sums["height_abs_error_m"] += float(height_err.mean().item())
                     timing = u.adapter.last_timing
                     for key in ("cpp_batch", "gpu_to_cpu", "cpu_to_gpu"):
                         sums[key + "_ms"] += float(timing.get(key + "_s", 0.)) * 1e3
+                    for index, count in enumerate(u._last_end.sum(dim=0).tolist()):
+                        end_counts[index] += int(count)
                     term = u.reset_terminated
                     fallen += int(term.sum().item())
                     finished += int(dones.sum().item())
@@ -204,6 +218,7 @@ def execute(args, cfg: dict, src: Path, *, app=None):
             metrics = {key: val / max(steps, 1) for key, val in sums.items()}
             metrics["tilt_rms_rad"] = math.sqrt(metrics["tilt_rms_rad"])
             result = {"episodes_finished": finished, "terminated": fallen,
+                      "termination_counts": dict(zip(("low_height", "tilt", "controller_failure", "timeout"), end_counts)),
                       "metrics": metrics, "steps": steps, "mean_step_reward": reward_sum / max(steps, 1),
                       "nominal_only": nominal, "checkpoint": None if checkpoint is None else str(checkpoint)}
             if args.command == "evaluate":
