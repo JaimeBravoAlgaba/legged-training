@@ -19,7 +19,7 @@ def _start_ticks(pid: int) -> str | None:
     try:
         # stat field 22, account for spaces in process name.
         rest = Path(f"/proc/{pid}/stat").read_text().rsplit(")", 1)[1].strip().split()
-        return rest[19]
+        return rest[19] if rest[0] != "Z" else None
     except (OSError, ValueError, IndexError):
         return None
 
@@ -44,7 +44,7 @@ class JobService:
         return sqlite3.connect(self.db, timeout=10)
 
     def _running_heavy(self) -> bool:
-        return any(self.status(item["id"])["status"] in {"running", "starting"} for item in self.list_all(limit=100))
+        return any(self.status(item["id"])["status"] in {"running", "starting", "stopping", "closing"} for item in self.list_all(limit=100))
 
     def start(self, kind: str, *, experiment_path: Path | None = None,
               run_path: Path | None = None, name: str = "Experiment",
@@ -183,7 +183,7 @@ class JobService:
         cancelled = folder / "cancelled"
         if end.is_file():
             result = json.loads(end.read_text())
-            state = "completed" if result.get("returncode") == 0 else "failed"
+            state = "cancelled" if result.get("cancelled") else ("completed" if result.get("returncode") == 0 else "failed")
         elif cancelled.exists():
             state = "cancelled"
         else:
@@ -195,6 +195,11 @@ class JobService:
                          else "interrupted")
             else:
                 state = "starting" if _start_ticks(data["worker_pid"]) is not None else "interrupted"
+            if state in {"running", "starting"}:
+                if (folder / "stop_requested").exists():
+                    state = "stopping"
+                elif (folder / "shutdown").exists():
+                    state = "closing"
         if state != data["status"]:
             with self._connection() as conn:
                 conn.execute("UPDATE jobs SET status=? WHERE id=?", (state, job_id))
@@ -221,7 +226,7 @@ class JobService:
 
     def stop(self, job_id: str) -> None:
         item = self.status(job_id)
-        if item["status"] not in {"starting", "running"}:
+        if item["status"] not in {"starting", "running", "closing", "stopping"}:
             raise ValueError("Job is no longer running")
         marker = Path(item["folder"]) / "worker.json"
         if marker.exists():
@@ -231,5 +236,9 @@ class JobService:
         else:
             if _start_ticks(item["worker_pid"]) is None:
                 raise ValueError("Worker no longer exists")
-        (Path(item["folder"]) / "cancelled").touch()
-        os.killpg(item["worker_pid"], signal.SIGTERM)
+        folder = Path(item["folder"])
+        (folder / "stop_requested").touch()
+        # New workers supervise their isolated child group, escalating only
+        # if graceful shutdown fails. Legacy workers have no request loop.
+        if marker.exists() and meta.get("supervision", 0) < 2:
+            os.killpg(item["worker_pid"], signal.SIGTERM)

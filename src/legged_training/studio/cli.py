@@ -32,7 +32,7 @@ def main(argv=None) -> int:
         print(JobService().tail(args.id))
     elif args.command == "stop":
         JobService().stop(args.id)
-        print(f"Sent SIGTERM to job {args.id}")
+        print(f"Requested shutdown of job {args.id}")
     return 0
 
 

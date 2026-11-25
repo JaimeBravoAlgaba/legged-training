@@ -18,6 +18,7 @@ from .contracts import OBSERVATION_DIM, ACTION_DIM, canonical_joint_names, obser
 from .envs.static_residual_env import StaticResidualEnvCfg
 from .provenance import initialize_run
 from .checkpoint import select_checkpoint
+from .shutdown import mark_shutdown
 from .settings import load_yaml, robot_paths, write_json
 from .tasks import register_tasks
 
@@ -117,6 +118,7 @@ def execute(args, cfg: dict, src: Path, *, app=None):
             if failures:
                 raise RuntimeError(f"C++ controller produced invalid commands in smoke test: {failures}")
         finally:
+            mark_shutdown()
             env.close()
         return
     env.unwrapped._studio_metrics_enabled = args.command in ("train", "resume", "finetune") or (
@@ -250,4 +252,5 @@ def execute(args, cfg: dict, src: Path, *, app=None):
                 write_json(run / f"evaluation_{suffix}.json", result)
             print(json.dumps(result, indent=2))
     finally:
+        mark_shutdown()
         wrapped.close()

@@ -213,6 +213,8 @@ def main(argv=None):
             import traceback
             traceback.print_exc(file=sys.stderr)
             sys.stderr.flush()
+            from .shutdown import mark_shutdown
+            mark_shutdown()
             try:
                 if os.environ.get("LEGGED_DEBUG_STARTUP") == "1":
                     print("[legged-training][startup] closing Kit after error", flush=True)
@@ -221,6 +223,8 @@ def main(argv=None):
                 print(f"[legged-training] Kit shutdown: {shutdown_error!r}", file=sys.stderr)
             raise
         else:
+            from .shutdown import mark_shutdown
+            mark_shutdown()
             if os.environ.get("LEGGED_DEBUG_STARTUP") == "1":
                 print("[legged-training][startup] closing Kit", flush=True)
             app.close()

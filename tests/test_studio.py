@@ -149,6 +149,30 @@ class GitServiceTest(unittest.TestCase):
 
 
 class WorkerTest(unittest.TestCase):
+    def test_worker_cancels_and_confirms_exit(self):
+        import time
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            (folder / "spec.json").write_text(json.dumps({
+                "argv": [sys.executable, "-c", "import time; time.sleep(60)"],
+                "cwd": str(folder), "env": {},
+            }))
+            proc = subprocess.Popen([sys.executable, "-m", "legged_training.studio.worker", str(folder)])
+            try:
+                deadline = time.monotonic() + 5
+                while not (folder / "child.json").exists() and time.monotonic() < deadline:
+                    time.sleep(.05)
+                self.assertTrue((folder / "child.json").exists())
+                (folder / "stop_requested").touch()
+                proc.wait(timeout=20)
+                self.assertTrue(json.loads((folder / "exit.json").read_text())["cancelled"])
+                from legged_training.studio.worker import group_alive
+                self.assertFalse(group_alive(json.loads((folder / "child.json").read_text())["pgid"]))
+            finally:
+                if proc.poll() is None:
+                    proc.terminate()
+                    proc.wait(timeout=25)
+
     def test_worker_writes_log_and_exit_status(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
