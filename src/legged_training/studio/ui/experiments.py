@@ -59,7 +59,7 @@ def experiments():
         ui.button("Iniciar", icon="play_arrow", on_click=lambda: launch())
         ui.button("Restablecer distribución", icon="dashboard_customize", on_click=lambda: ui.run_javascript("window.leggedDock.reset()")).props("flat dense")
         dirty_label = ui.label("").classes("studio-muted text-caption")
-    with ui.element("div").classes("studio-dock"):
+    with ui.element("div").classes("studio-dock") as workspace:
         ui.element("div").classes("studio-dock-layer")
         with dock_panel("catalog","Experimentos"), ui.card().classes("studio-panel w-full"):
             search = ui.input("Buscar").props("outlined dense clearable").classes("w-full")
@@ -143,11 +143,12 @@ def experiments():
 
     def load(name):
         nonlocal draft
-        try:
-            draft=ExperimentDraft(store,name or store.names("experiments")[0])
-            state.update(raw_pending=False,valid=False)
-            sync_all()
-        except Exception as exc: notify_error(exc)
+        with workspace:
+            try:
+                draft=ExperimentDraft(store,name or store.names("experiments")[0])
+                state.update(raw_pending=False,valid=False)
+                sync_all()
+            except Exception as exc: notify_error(exc)
 
     def refresh_raw():
         state["sync"]=True

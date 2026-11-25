@@ -123,7 +123,7 @@ def load_experiment(name: str, root: Path = ROOT, *,
     n, physics, policy = int(sim["num_envs"]), float(sim["physics_hz"]), float(cfg["policy"]["frequency_hz"])
     if n < 1 or physics <= 0 or policy <= 0 or abs(physics / policy - round(physics / policy)) > 1e-8:
         raise SettingsError("num_envs must be positive; physics_hz / policy.frequency_hz must be an integer")
-    if float(cfg["policy"]["action_scale_rad"]) <= 0:
+    if not (math.isfinite(float(cfg["policy"]["action_scale_rad"])) and float(cfg["policy"]["action_scale_rad"]) > 0):
         raise SettingsError("action_scale_rad must be positive")
     if int(cfg["experiment"]["seed"]) < 0:
         raise SettingsError("seed must be nonnegative")

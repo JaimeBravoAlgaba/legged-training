@@ -10,7 +10,7 @@ An **external Isaac Lab 2.3.x project** for training joint-position **Residual R
 Isaac Lab scene (robot state, contacts, terrain)
   -> [canonical name mapping + CPU NumPy] -> legged_runtime.BatchControlPipeline
   -> C++ Gait + Footholds + Swing + IK + Static(-JᵀF)
-  -> JointReferenceMux -> C++ ResidualMixer(q_nom + delta_q)
+  -> JointReferenceMux -> C++ ResidualMixer(q_nom + delta_q, dq_nom + delta_dq)
   -> C++ JointController -> [q, dq, kp, kd, tau_ff]
   -> HybridPD effort ONCE: kp*(q_ref-q)+kd*(dq_ref-dq)+tau_ff
   -> Isaac Lab torque-controlled explicit actuators -> simulation
@@ -594,7 +594,7 @@ To tune a controller, launch a fresh nominal `--experiment` instead.
 
 **Current constraints:** only a four-limbed, 12-DOF robot with
 `*_hip_joint`, `*_thigh_joint`, `*_calf_joint` and four semantic feet is
-supported by the V1 actor and native adapter. Robot URDF and USD joint names
+supported by the residual actor and native adapter. Robot URDF and USD joint names
 must agree, with the same physical kinematics/frames. Soberano's URDF importer
 may require root/frame mapping adjustments after the first on-GPU smoke.
 A Go2-specific physical model and configuration have **not** been added yet.
@@ -616,22 +616,24 @@ safety:
 
 `contact_feedback: false` disables early/late contact feedback in the foot planner. **Static contact-force feedforward still uses measured support contacts**. The nominal control mode remains Static during training.
 
-The first experiment uses `physics_hz=200`, `locomotion_hz=50`, `controller_hz=200`, `residual_hz=50`, action scale 0.1 rad. The Python bridge converts GPU tensors to CPU NumPy; **this incurs synchronization and may become expensive at high env counts**. Measure throughput before increasing `num_envs`.
+The first experiment uses `physics_hz=200`, `locomotion_hz=50`, `controller_hz=200`, `residual_hz=50`, action scales 0.05 rad and 0.50 rad/s. The Python bridge converts GPU tensors to CPU NumPy; **this incurs synchronization and may become expensive at high env counts**. Measure throughput before increasing `num_envs`.
 
 ## Data contracts and comparison
 
-Actor observation order (`observation_contract.json`, 52 scalars):
+Current actor observation order (`observation_contract.json`, 80 scalars):
 
-1. base linear velocity in base frame (3)
-2. base angular velocity in base frame (3)
-3. gravity projection in base frame (3)
-4. commanded vx/vy/wz (3)
-5. measured q relative to default q (12)
-6. measured dq (12)
-7. four contact flags in semantic order (4)
-8. previous normalized residual actions (12)
+- Base linear/angular velocity, projected gravity and height (10).
+- Joint position offsets, measured joint velocities, measured contacts (28).
+- Commanded velocity, height and orientation (6).
+- Gait phase sine/cosine and nominal contacts (12).
+- Previous normalized residual actions (24).
 
-The residual actor outputs 12 normalized actions in [-1,1]; the Python bridge scales them to radians and the **C++ ResidualMixer** clips/fades them. The robot applies a single explicit torque `kp*(q_ref-q)+kd*(dq_ref-dq)+tau_ff` to zero-gain effort actuators; avoid duplicating this PD in Isaac Lab.
+The actor outputs 24 normalized actions (clipped to [-1,1] before scaling),
+first 12 position offsets in canonical joint order, next 12 velocity offsets
+in the same order. The **C++ ResidualMixer** bounds and fades both; torque
+is computed once as `kp*(q_ref-q)+kd*(dq_ref-dq)+tau_ff` and applied to zero-gain
+Isaac effort actuators. Historical run snapshots retain their 52/68-input,
+12-output contracts; they are not new catalog entries.
 
 `--nominal-only` evaluates the same Static environment with zero residual action. Compare seeds, command distributions and episode lengths when reporting results. Export manifests include input/output contracts and action scales; ONNX export checks PyTorch/ONNX Runtime numerical parity.
 
@@ -639,7 +641,7 @@ The residual actor outputs 12 normalized actions in [-1,1]; the Python bridge sc
 
 - **First GPU smoke/evaluation and PPO plumbing run succeeded on 2026-11-23**; longer training, reproducibility across machines, command tracking and sim-to-real deployment remain unvalidated.
 - The first GPU-validated prototype supports the illustrative quadruped on flat ground with Static and positional residual PPO. Nominal kinematic mode and a physical Soberano Xacro→URDF importer are implemented but not yet physically validated on GPU; MPC, recovery, additional terrains and Go2 remain future work.
-- The C++ pybind exposes final joint commands but not unmodified nominal q_ref, swing phases, nominal contact modes or diagnostics; these are not silently reconstructed in Python.
+- The C++ pybind exposes final joint commands, gait phase and nominal contacts, but not unmodified nominal references or detailed joint diagnostics.
 - The first policy assumes measured base velocity/contacts are available. Future deployment must provide compatible estimators and apply observation noise/randomization for sim-to-real.
 - The first environment enables individual PhysX contact reporters on nested MJCF-imported rigid foot bodies and checks 12 actuated joints against the URDF and semantic foot names. It **fails early** when model/contact frame names do not match.
 - The explicit torque effort mapping and contact-sensor foot indexing must be validated against the specific Isaac Lab version before claiming sim-to-sim equivalence.
@@ -649,36 +651,23 @@ The residual actor outputs 12 normalized actions in [-1,1]; the Python bridge sc
 Official documentation: https://isaac-sim.github.io/IsaacLab/v2.3.2/source/tutorials/03_envs/create_direct_rl_env.html
 
 
-### Soberano residual V2 (experimental)
+### Current Soberano residual policy
 
-Select `soberano_static_residual` in Studio. V1 remains available.
-V2 retains the same joint-position residual and HybridPD, uses a fixed
-68-value contract (including native gait phase and nominal contacts), 12
-actions, a 0.05 rad scale, near-zero actor initialization and native RSL-RL
-normalization. The ONNX export embeds the actor normalizer.
-Rebuild legged-runtime-cpp Python bindings after pulling its main branch
-(new batch keys `gait_phase` and `nominal_contacts`). Before the first
-scheduler tick after reset, phase is zero and planned contact is stance;
-subsequent observations use the last completed native plan.
-V2 reward weights and sigmas are in the experiment YAML. The -100 physical
-termination cost is experimental and not multiplied by dt. Controller
-faults are logged separately; they terminate but do not receive this cost.
-Termination reasons can overlap; the timeout count excludes failures.
-
-Start with a nominal smoke/evaluation and a short diagnostic run before
-using 128 environments and 1000 iterations. The physical baseline and
-convergence must be verified in Isaac Lab; offline CI cannot establish
-either. V1 and V2 checkpoints are not interchangeable.
-
+Select `soberano_static_residual` in Studio. This is the canonical q/dq residual
+experiment with mixed commands, zero-mean actor initialization and RSL-RL
+observation normalization. Rebuild the native Python bindings to use the
+`residual_dq` channel. Before the first scheduler tick after reset, phase is
+zero and nominal contacts are stance. The physical termination penalty is
+not multiplied by dt; controller failures are logged separately.
+Start with a smoke test and short diagnostic training before a long run.
 
 ### Mixed commands and configurable Runs workspace
 
 Select `soberano_static_residual` (scenario `flat_ground_mixed`)
-for a fresh controlled experiment. The original uniform-command V2 is unchanged.
-The new scenario samples 40% combined, 20% longitudinal, 15% lateral,
+for a fresh controlled experiment. The uniform scenario remains available as a command-distribution option.
+The mixed scenario samples 40% combined, 20% longitudinal, 15% lateral,
 15% rotation, 10% stand, independently per environment at reset/resampling.
-Only active axes are sampled from their original ranges. No reward, actuator,
-or observation-contract change is required. A resumed old run retains its frozen scenario.
+Only active axes are sampled from their original ranges. A resumed old run retains its frozen scenario and policy contract.
 
 In Runs, drag panel headers toward any panel edge to split that region, or toward
 the workspace border to dock at the root. Dropping in a panel center swaps them.

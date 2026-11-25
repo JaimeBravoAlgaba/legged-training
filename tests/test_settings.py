@@ -29,6 +29,21 @@ class SettingsTest(unittest.TestCase):
         self.assertEqual(contract_for(cfg)["action_dim"], 24)
         self.assertEqual(cfg["policy"]["action_scale_rad_s"], .5)
 
+    def test_velocity_scale_limit(self):
+        import tempfile, shutil
+        from pathlib import Path
+        from legged_training.studio.config_store import ConfigStore
+        with tempfile.TemporaryDirectory() as td:
+            root=Path(td)
+            shutil.copytree(ROOT/"configs",root/"configs")
+            store=ConfigStore(root)
+            name="soberano_static_residual"
+            original=store.read("experiments",name)
+            for invalid in (0., -1., 1.01, float("nan")):
+                store.write("experiments",name,store.patch_text(original,{"policy.action_scale_rad_s":invalid}))
+                with self.assertRaisesRegex(SettingsError,"velocity action scale"):
+                    load_experiment(name,root=root)
+
     def test_invalid(self):
         with self.assertRaises(SettingsError):
             load_experiment("not_an_experiment")
