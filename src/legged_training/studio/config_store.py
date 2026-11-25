@@ -80,6 +80,31 @@ class ConfigStore:
         return {f"{name}_{suffix}" for name in self.names("experiments")
                 if f"{name}_{suffix}" in available}
 
+    def component_references(self, group: str, name: str) -> set[str]:
+        section={"robots":"robot","controllers":"controller","scenarios":"scenario","agents":"agent"}[group]
+        refs=set()
+        for experiment in self.names("experiments"):
+            data=self.validate(self.read("experiments",experiment))
+            selector=data.get(section,{})
+            value=selector.get("config",selector.get("name",selector.get("mode","")))
+            if Path(str(value)).stem==name:
+                refs.add(experiment)
+        return refs
+
+    def remove_experiment(self, name: str):
+        data=self.validate(self.read("experiments",name))
+        owned=[]
+        for group,section,suffix in (("robots","robot","robot"),("controllers","controller","runtime"),
+                                     ("scenarios","scenario","scenario"),("agents","agent","agent")):
+            alias=f"{name}_{suffix}"
+            selector=data.get(section,{})
+            if Path(str(selector.get("config",""))).stem==alias and alias in self.names(group):
+                if self.component_references(group,alias)=={name}:
+                    owned.append((group,alias))
+        self.remove("experiments",name)
+        for group,alias in owned:
+            self.remove(group,alias)
+
     def shared_names(self, group: str) -> list[str]:
         return [name for name in self.names(group) if name not in self.private_names(group)]
 

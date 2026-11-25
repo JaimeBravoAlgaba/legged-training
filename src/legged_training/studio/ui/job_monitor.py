@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from nicegui import ui
 from legged_training.run_management import run_name
 from legged_training.studio.monitoring import clean_console
@@ -33,6 +34,9 @@ def job_monitor(jobs, accepts, *, selected="", title="Historial de simulaciones"
             stop_button.set_enabled(False)
         output = ui.label("").style("white-space:pre-wrap;overflow-wrap:anywhere;font:12px monospace;background:#0d1118;padding:12px;border-radius:6px;height:300px;overflow:auto;width:100%")
         follow = ui.switch("Seguir salida", value=True)
+        with ui.expansion("Resultado de la prueba").classes("w-full") as result_panel:
+            result = ui.code("",language="json").classes("w-full")
+        result_panel.set_visibility(False)
         busy = False
 
         async def tick():
@@ -41,10 +45,11 @@ def job_monitor(jobs, accepts, *, selected="", title="Historial de simulaciones"
                 return
             busy = True
             try:
+                current_value=chooser.value
                 def read():
                     records = [rec for rec in jobs.list_all(limit=500) if accepts(rec["kind"])]
                     options = {rec["id"]: f"{rec['name']} · {rec['kind']} · {rec['id'][:6]}" for rec in records}
-                    value = chooser.value if chooser.value in options else selected if selected in options else next(iter(options), None)
+                    value = current_value if current_value in options else selected if selected in options else next(iter(options), None)
                     if not value:
                         return options, None, None, ""
                     item = jobs.status(value)
@@ -57,6 +62,14 @@ def job_monitor(jobs, accepts, *, selected="", title="Historial de simulaciones"
                     badge.text = status
                     badge.props(f"color={color}")
                     details.text = item["name"] + " · " + item["kind"]
+                    try:
+                        base=Path(item["run"]).resolve()
+                        file=(base/item["training"]["result_file"]).resolve()
+                        if not file.is_relative_to(base) or not file.is_file():raise ValueError("Invalid result")
+                        result.content=file.read_text()
+                        result_panel.set_visibility(True)
+                    except (OSError,KeyError,ValueError,TypeError):
+                        result_panel.set_visibility(False)
                     stop_button.set_enabled(item["status"] in ACTIVE)
                     if output.text != text:
                         output.text = text
@@ -67,6 +80,7 @@ def job_monitor(jobs, accepts, *, selected="", title="Historial de simulaciones"
                     badge.props("color=grey-8")
                     details.text = ""
                     output.text = "Todavía no hay trabajos."
+                    result_panel.set_visibility(False)
                     stop_button.set_enabled(False)
             except Exception as exc:
                 details.text = str(exc)

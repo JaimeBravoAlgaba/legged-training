@@ -490,7 +490,7 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
                 try:
                     ensure_raw();old=draft.names["experiment"]
                     name=draft.save(str(target.value))
-                    if kind=="rename":store.remove("experiments",old)
+                    if kind=="rename":store.remove_experiment(old)
                     dialog.close();load(name)
                 except Exception as exc:notify_error(exc)
             ui.button("Confirmar",on_click=save)
@@ -499,12 +499,12 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
     def delete_dialog():
         if not draft:return
         with ui.dialog() as dialog,ui.card():
-            ui.label(f"Eliminar {draft.names['experiment']}.yaml? No se eliminan componentes ni runs.")
+            ui.label(f"¿Eliminar {draft.names['experiment']}.yaml? Se eliminarán solo sus componentes privados sin otras referencias. Los recursos compartidos y runs se conservan.")
             ui.button("Cancelar",on_click=dialog.close).props("flat")
             def remove():
                 try:
                     if len(store.names("experiments"))<=1:raise ConfigError("Conserva al menos una plantilla")
-                    store.remove("experiments",draft.names["experiment"]);dialog.close();load(None)
+                    store.remove_experiment(draft.names["experiment"]);dialog.close();load(None)
                 except Exception as exc:notify_error(exc)
             ui.button("Eliminar",color="negative",on_click=remove)
         dialog.open()

@@ -238,8 +238,27 @@ class JobService:
     def delete_run(self, run: Path) -> None:
         if self._running_heavy():
             raise ValueError("Detén primero las ejecuciones activas de Studio")
-        from legged_training.run_management import delete_run
-        delete_run(run, root=self.root)
+        from legged_training.run_management import checked_run, delete_run
+        import shutil
+        target=checked_run(run,self.root)
+        related=[]
+        for rec in self.list_all(limit=500):
+            item=self.status(rec["id"])
+            argv=json.loads(item["argv"])
+            linked=item.get("run")
+            if not linked and "--run" in argv:
+                linked=argv[argv.index("--run")+1]
+            if linked and Path(linked).resolve()==target:
+                folder=Path(item["folder"])
+                if folder.is_symlink() or folder.resolve().parent!=self.folder.resolve():
+                    raise ValueError("Ruta de logs no válida")
+                related.append((item["id"],folder))
+        delete_run(target, root=self.root)
+        for identity,folder in related:
+            if folder.is_dir():
+                shutil.rmtree(folder)
+            with self._connection() as conn:
+                conn.execute("DELETE FROM jobs WHERE id=?",(identity,))
 
     def delete_checkpoints(self, run: Path, names: list[str]) -> int:
         # Be conservative while any managed process may be opening a snapshot.

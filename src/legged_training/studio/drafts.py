@@ -152,7 +152,15 @@ class ExperimentDraft:
         available = store.names("experiments")
         if not available:
             raise ConfigError("Se necesita al menos una plantilla de experimento")
-        draft = cls(store, available[0])
+        draft = None
+        for name in available:
+            try:
+                draft=cls(store,name)
+                break
+            except (OSError,ValueError,KeyError,TypeError):
+                continue
+        if draft is None:
+            raise ConfigError("No hay plantilla válida para restaurar el snapshot")
         for key in SELECTORS:
             text = (run / "configs" / f"{key}.yaml").read_text()
             store.validate(text)
@@ -200,8 +208,12 @@ class ExperimentDraft:
                     continue
             else:
                 if self.store.path(GROUPS[key], target, must_exist=False).exists():
-                    raise ConfigError(f"Ya existe {GROUPS[key]}/{target}; selecciona ese recurso o elige otro nombre")
-                original = None
+                    if new_name or key=="experiment" or self.store.component_references(GROUPS[key],target)-{self.names["experiment"]}:
+                        raise ConfigError(f"Ya existe {GROUPS[key]}/{target}; selecciona ese recurso o elige otro nombre")
+                    original=self.store.read(GROUPS[key],target)
+                    create=False
+                else:
+                    original = None
             pending.append((key,target,text,create,original))
         # Write components first; publish experiment selector last.
         pending.sort(key=lambda x:x[0]=="experiment")

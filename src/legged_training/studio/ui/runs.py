@@ -186,7 +186,7 @@ def runs(job: str = "", run: str = ""):
         if not path:return
         with ui.dialog() as dialog,ui.card().classes("w-full").style("max-width:520px"):
             ui.label(f"Eliminar definitivamente {run_name(path)}").classes("text-h6")
-            ui.label("Se eliminarán los checkpoints, métricas, snapshots, evaluaciones y exportaciones de este run. Los experimentos y recursos compartidos se conservan.").classes("text-negative")
+            ui.label("Se eliminarán los checkpoints, métricas, snapshots, logs asociados, evaluaciones y exportaciones de este run. Los experimentos y recursos compartidos se conservan.").classes("text-negative")
             confirm=ui.checkbox("Entiendo que esta operación no se puede deshacer")
             def remove():
                 try:

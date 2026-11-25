@@ -127,6 +127,7 @@ def _execute_run(args, cfg, src, run, *, app=None):
                       "episodes_completed_normally": end_counts[3],
                       "mean_reward": sum(totals) / max(len(totals), 1)}
             write_json(run / "smoke.json", result)
+            publish_run(run, command=args.command, result_file="smoke.json")
             print(json.dumps(result, indent=2))
             if failures:
                 raise RuntimeError(f"C++ controller produced invalid commands in smoke test: {failures}")
@@ -261,8 +262,10 @@ def _execute_run(args, cfg, src, run, *, app=None):
                 history = run / "evaluations"
                 history.mkdir(exist_ok=True)
                 stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-                write_json(history / f"{stamp}_{suffix}_{uuid4().hex[:8]}.json", result)
+                evaluation=history / f"{stamp}_{suffix}_{uuid4().hex[:8]}.json"
+                write_json(evaluation, result)
                 write_json(run / f"evaluation_{suffix}.json", result)
+                publish_run(run, command=args.command, result_file=str(evaluation.relative_to(run)))
             print(json.dumps(result, indent=2))
     finally:
         mark_shutdown()
