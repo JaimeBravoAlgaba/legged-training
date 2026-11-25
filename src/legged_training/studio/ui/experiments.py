@@ -15,7 +15,7 @@ from legged_training.studio.monitoring import existing_runs, checkpoints
 from legged_training.studio.ui.layout import shell, notify_error
 from legged_training.studio.ui.dock import install_dock, dock_panel
 from legged_training.contracts import contract_for
-from legged_training.run_management import default_run_name
+from legged_training.run_management import default_run_name, run_name
 
 LABELS = {"experiment":"Experimento", "robot":"Robot", "runtime":"Controlador",
           "scenario":"Escenario", "agent":"Agente PPO"}
@@ -421,7 +421,7 @@ def experiments():
         livestream.set_visibility(m=="play");force.set_visibility(m=="assets")
         source.set_visibility(m=="finetune");cp.set_visibility(m=="finetune")
         if m=="finetune":
-            runs={n:n for n,p in existing_runs().items() if checkpoints(p)}
+            runs={n:f"{run_name(p)} · {n}" for n,p in existing_runs().items() if checkpoints(p)}
             source.set_options(runs,value=source.value if source.value in runs else next(iter(runs),None))
             refresh_cp()
         state["valid"]=False
