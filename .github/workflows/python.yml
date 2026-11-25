@@ -50,5 +50,6 @@ jobs:
             fi
           done
           python tests/studio_browser.py || { cat /tmp/studio.log; exit 1; }
+          python tests/studio_experiments_browser.py || { cat /tmp/studio.log; exit 1; }
       - name: Inspect CLI list
         run: legged-train list

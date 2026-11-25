@@ -702,3 +702,18 @@ span the full row. The chart layout adapts to the panel width and persists
 locally. Run legends are shared per panel (only for comparisons), and the
 complete run name is available in hover information rather than consuming
 plot area.
+
+
+### Visual experiment workspace
+
+Experiments has its own resizable docking layout: catalog, component
+selectors, categorized parameters, derived summary and YAML draft editor.
+Visual edits update the YAML draft, and manual YAML edits are applied using
+Apply YAML before validation or launch. Component selections are managed
+in the component panel. Launch creates a frozen snapshot without editing
+catalog files. Save explicitly confirms shared catalog changes; Save As
+copies modified components to separate YAMLs (logical robot/scenario names
+are unchanged), and shares unchanged components. Rename/delete affects only
+the experiment selector, not shared component files or previous runs.
+Fine-tuning creates a new run from a compatible checkpoint without restoring
+the old optimizer; Resume in Runs still uses the original frozen configuration.

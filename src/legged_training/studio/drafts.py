@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import math
 import json
-from copy import deepcopy
 from pathlib import Path
 
 from .config_store import ConfigStore, ConfigError
@@ -98,7 +97,7 @@ class ExperimentDraft:
         sim = cfg["simulation"]
         n, it = int(sim["num_envs"]), int(cfg["agent"]["max_iterations"])
         hz, physics = float(cfg["policy"]["frequency_hz"]), float(sim["physics_hz"])
-        if n <= 0 or it <= 0 or hz <= 0 or physics <= 0 or float(sim["episode_length_s"]) <= 0:
+        if type(sim["num_envs"]) is not int or type(cfg["agent"]["max_iterations"]) is not int or n <= 0 or it <= 0 or not all(math.isfinite(v) and v>0 for v in (hz, physics, float(sim["episode_length_s"]))):
             raise ConfigError("Entornos, iteraciones, frecuencias y duración deben ser positivos")
         steps, batches, epochs = validate_agent(agent, n)
         contract = observation_contract(observation_version(cfg))
@@ -112,6 +111,16 @@ class ExperimentDraft:
                 "Parámetros actor (MLP)":sum((a+1)*b for a,b in zip(layers,layers[1:]))}
 
     def build(self, *, preview=False, mode="train", smoke_envs=1):
+        scenario = self.data("scenario")
+        for key in ("vx_range", "vy_range", "wz_range"):
+            values = scenario[key]
+            if not isinstance(values, list) or len(values)!=2 or not all(math.isfinite(float(v)) for v in values) or float(values[0])>float(values[1]):
+                raise ConfigError(f"Rango inválido: {key}")
+        for key in ("resample_s", "friction", "contact_force_threshold_n"):
+            if not math.isfinite(float(scenario[key])) or float(scenario[key])<=0:
+                raise ConfigError(f"{key} debe ser positivo")
+        if float(scenario["friction"])>5:
+            raise ConfigError("Fricción fuera del rango (0,5]")
         docs = self.documents()
         if mode in {"play", "smoke"}:
             docs["experiment"] = self.store.patch_text(docs["experiment"], {

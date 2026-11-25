@@ -81,7 +81,7 @@ class JobService:
             source = Path(from_run).resolve() if from_run else None
             if source is None or not source.is_relative_to((self.root / "outputs").resolve()) or not (source / "experiment.json").is_file():
                 raise ValueError("Fine-tuning requires a valid source run")
-            if checkpoint != "latest" and not __import__("re").fullmatch(r"model_\\d+\\.pt", checkpoint):
+            if checkpoint != "latest" and not __import__("re").fullmatch(r"model_\d+\.pt", checkpoint):
                 raise ValueError("Invalid checkpoint name")
             from legged_training.checkpoint import select_checkpoint
             select_checkpoint(source, checkpoint)

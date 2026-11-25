@@ -42,7 +42,13 @@ def experiments():
     """)
     store, jobs = ConfigStore(), JobService()
     names = store.names("experiments")
-    draft = ExperimentDraft(store, names[0]) if names else None
+    draft = None
+    for candidate in names:
+        try:
+            draft = ExperimentDraft(store, candidate)
+            break
+        except (OSError, ValueError, KeyError, TypeError):
+            continue
     state = {"sync":False, "raw_pending":False, "raw_key":"experiment", "tab":"Simulación", "valid":False}
     components = {}
     with ui.row().classes("w-full items-center gap-2"):
@@ -187,7 +193,13 @@ def experiments():
                         raise ConfigError("Cambia los componentes desde el panel Componentes; edita sus parámetros en su YAML")
                 if data.get("agent",{}).get("config")!=parsed["agent"]["config"]:
                     raise ConfigError("Selecciona el agente desde Componentes")
+            before=draft.texts[key]
             draft.texts[key]=value
+            try:
+                draft.documents()
+            except Exception:
+                draft.texts[key]=before
+                raise
             state["raw_pending"]=False
             state["valid"]=False
             refresh_raw()
@@ -335,8 +347,11 @@ def experiments():
                     if k=="sigmas":continue
                     with ui.row().classes("w-full items-center gap-2 no-wrap"):
                         ui.label(k).classes("flex-1 text-caption").style("min-width:0;overflow-wrap:anywhere")
-                        field("experiment",f"rewards.{k}","Peso","float")
-                        if k in data.get("sigmas",{}):field("experiment",f"rewards.sigmas.{k}","Sigma","float")
+                        with ui.element("div").classes("w-28 min-w-0"):
+                            field("experiment",f"rewards.{k}","Peso","float")
+                        if k in data.get("sigmas",{}):
+                            with ui.element("div").classes("w-28 min-w-0"):
+                                field("experiment",f"rewards.sigmas.{k}","Sigma","float")
                 ui.label("Peso cero desactiva el término.").classes("studio-muted text-caption")
                 ui.button("Visualizar curvas",icon="show_chart",on_click=lambda:show_rewards()).props("outline dense")
             elif category=="PPO":
@@ -376,6 +391,21 @@ def experiments():
                     ui.label(f"Probabilidades: {total*100:.2f} %").classes("text-positive" if abs(total-1)<1e-6 else "text-negative")
                 tilt=float(cfg["termination"]["max_tilt_rad"])
                 ui.label(f"Límite de inclinación: {math.degrees(tilt):.1f}°").classes("studio-muted text-caption")
+                if mix:
+                    for label,value in mix.items():
+                        with ui.row().classes("w-full items-center no-wrap gap-1"):
+                            ui.label(label).classes("text-caption").style("width:85px;overflow:hidden;text-overflow:ellipsis")
+                            ui.linear_progress(value=max(0,min(1,float(value)))).classes("flex-1")
+                            ui.label(f"{float(value)*100:.0f}%").classes("text-caption")
+                contract=observation_contract(observation_version(cfg))
+                dims=draft.data("agent")["policy"]["actor_hidden_dims"]
+                ui.label("Actor: "+" → ".join(map(str,[contract["total_dim"],*dims,contract["action_dim"]]))).classes("studio-muted text-caption")
+                native=draft.data("runtime")
+                physics=float(cfg["simulation"]["physics_hz"]);policy=float(cfg["policy"]["frequency_hz"])
+                if abs(physics/policy-round(physics/policy))>1e-8 or abs(float(native["scheduler"]["controller_hz"])-physics)>1e-8 or abs(float(native["scheduler"]["residual_hz"])-policy)>1e-8:
+                    ui.label("Frecuencias de simulación y runtime incompatibles").classes("text-negative text-caption")
+                if float(cfg["policy"]["action_scale_rad"])>float(native["safety"]["residual_max_q"]):
+                    ui.label("La escala supera el límite residual del runtime").classes("text-negative text-caption")
             except Exception as exc:ui.label(str(exc)).classes("text-negative text-caption")
         browser_dirty()
 
