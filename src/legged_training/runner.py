@@ -77,7 +77,7 @@ def make_environment(cfg: dict, src: Path, *, interactive: bool = False):
 
 def execute(args, cfg: dict, src: Path, *, app=None):
     if args.command in ("train", "smoke", "finetune") or (
-        args.command == "play" and args.run is None
+        args.command in ("play","evaluate") and args.run is None
     ):
         # A new nominal GUI session snapshots the current experiment/YAML
         # exactly like training; existing RL runs remain immutable.

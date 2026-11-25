@@ -122,7 +122,7 @@ class ExperimentDraft:
         if float(scenario["friction"])>5:
             raise ConfigError("Fricción fuera del rango (0,5]")
         docs = self.documents()
-        if mode in {"play", "smoke"}:
+        if mode in {"play", "smoke", "evaluate"}:
             docs["experiment"] = self.store.patch_text(docs["experiment"], {
                 "simulation.num_envs": 1 if mode=="play" else int(smoke_envs)})
         if mode in {"train","finetune"}:

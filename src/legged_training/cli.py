@@ -21,7 +21,7 @@ def parser():
     studio.add_argument("--port", type=int, default=8080)
     for name in ("assets", "smoke", "train", "finetune", "resume", "evaluate", "play", "export"):
         s = sub.add_parser(name)
-        if name in ("assets", "smoke", "train", "finetune", "play"):
+        if name in ("assets", "smoke", "train", "finetune", "play", "evaluate"):
             s.add_argument("--experiment", default="static_residual_flat",
                            help="Experiment YAML name (live config when --run omitted)")
             s.add_argument("--robot", default=None, help="Robot YAML name, e.g. soberano")
@@ -41,7 +41,7 @@ def parser():
             else:
                 s.add_argument("--steps", type=int, default=300)
         else:
-            s.add_argument("--run", required=name not in ("play",), type=Path,
+            s.add_argument("--run", required=name not in ("play","evaluate"), type=Path,
                            help="Saved run snapshot (required for RL policy playback)")
             if name in ("evaluate", "play"):
                 s.add_argument("--episodes", type=int, default=5)
@@ -156,12 +156,12 @@ def main(argv=None):
                 export_onnx(args.run, args.checkpoint)
             return 0
         creating = args.command in ("assets", "smoke", "train", "finetune") or (
-            args.command == "play" and args.run is None
+            args.command in ("play","evaluate") and args.run is None
         )
         if creating:
-            if args.command == "play" and not args.nominal_only:
+            if args.command in ("play","evaluate") and not args.nominal_only:
                 raise SettingsError(
-                    "play without --run requires --nominal-only. "
+                     "play/evaluate without --run requires --nominal-only. "
                     "RL playback needs a trained checkpoint and --run."
                 )
             cfg = load_experiment(
@@ -169,7 +169,7 @@ def main(argv=None):
                 controller_config=args.controller_config,
             )
         else:
-            if args.command == "play" and any(
+            if args.command in ("play","evaluate") and any(
                 getattr(args, field) is not None
                 for field in ("robot", "controller", "controller_config")
             ):

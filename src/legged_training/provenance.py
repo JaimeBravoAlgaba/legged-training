@@ -25,7 +25,7 @@ def git_head(directory: Path) -> str | None:
 
 def initialize_run(cfg: dict, src: Path, *, purpose="train") -> Path:
     out = ROOT / "outputs"
-    if purpose in {"play", "smoke"}:
+    if purpose in {"play", "smoke", "evaluate"}:
         out = out / "simulations"
     out.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)

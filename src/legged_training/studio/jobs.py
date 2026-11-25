@@ -64,7 +64,7 @@ class JobService:
         if self._running_heavy():
             raise ValueError("A GPU job is already running; stop it before launching another")
         argv = [str(python), "-m", "legged_training.cli", kind]
-        if kind in {"evaluate", "resume", "export"} or (kind == "play" and run_path is not None):
+        if kind in {"resume", "export"} or (kind in {"evaluate", "play"} and run_path is not None):
             if run_path is None:
                 raise ValueError(f"{kind} requires a saved run folder")
             run = Path(run_path).resolve()
@@ -75,6 +75,8 @@ class JobService:
                 raise ValueError("Invalid checkpoint name")
             argv += ["--checkpoint", checkpoint]
         else:
+            if kind in {"evaluate", "play"} and not nominal_only:
+                raise ValueError("Policy simulation requires a training run")
             if experiment_path is None:
                 raise ValueError(f"{kind} requires an experiment configuration")
             exp = Path(experiment_path).resolve()
@@ -119,7 +121,7 @@ class JobService:
         spec = {"argv": argv, "cwd": str(self.root), "env": {
             key: env[key] for key in ("LEGGED_SRC", "PYTHONUNBUFFERED", "PATH")
         }}
-        if run_name is not None and (kind in {"train", "finetune", "smoke"} or (kind == "play" and run_path is None)):
+        if run_name is not None and (kind in {"train", "finetune", "smoke"} or (kind in {"play","evaluate"} and run_path is None)):
             spec["env"]["LEGGED_RUN_NAME"] = run_name
         if livestream and kind == "play":
             spec["env"].update({"LIVESTREAM": "2", "ENABLE_CAMERAS": "1"})
