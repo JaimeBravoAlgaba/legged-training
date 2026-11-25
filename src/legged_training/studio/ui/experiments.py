@@ -15,6 +15,7 @@ from legged_training.studio.monitoring import existing_runs, checkpoints
 from legged_training.studio.ui.layout import shell, notify_error
 from legged_training.studio.ui.dock import install_dock, dock_panel
 from legged_training.contracts import contract_for
+from legged_training.run_management import default_run_name
 
 LABELS = {"experiment":"Experimento", "robot":"Robot", "runtime":"Controlador",
           "scenario":"Escenario", "agent":"Agente PPO"}
@@ -59,6 +60,8 @@ def experiments():
         ui.button("Iniciar", icon="play_arrow", on_click=lambda: launch())
         ui.button("Restablecer distribución", icon="dashboard_customize", on_click=lambda: ui.run_javascript("window.leggedDock.reset()")).props("flat dense")
         dirty_label = ui.label("").classes("studio-muted text-caption")
+        run_name_input = ui.input("Nombre de la ejecución").props("outlined dense clearable").classes("w-64")
+        run_name_input.tooltip("Vacío: robot_fecha. No cambia el nombre del experimento ni sus YAML.")
     with ui.element("div").classes("studio-dock") as workspace:
         ui.element("div").classes("studio-dock-layer")
         with dock_panel("catalog","Experimentos"), ui.card().classes("studio-panel w-full"):
@@ -448,7 +451,8 @@ def experiments():
             validate(False)
             m=mode.value
             spec,cfg=draft.build(mode=m,smoke_envs=int(smoke_envs.value or 1))
-            identity=jobs.start(m,experiment_path=spec,name=f"{draft.names['experiment']} · {m}",
+            display = str(run_name_input.value or "").strip() or default_run_name(cfg["robot"]["name"])
+            identity=jobs.start(m,experiment_path=spec,name=display,run_name=display,
                 steps=int(steps.value or 300),num_envs=int(smoke_envs.value or 1),
                 nominal_only=m=="play",teleop=m=="play",livestream=m=="play" and bool(livestream.value),
                 force=m=="assets" and bool(force.value),from_run=existing_runs().get(source.value) if m=="finetune" else None,

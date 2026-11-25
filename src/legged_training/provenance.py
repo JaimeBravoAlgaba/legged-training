@@ -2,6 +2,10 @@
 from __future__ import annotations
 
 import importlib.metadata
+import os
+import re
+from uuid import uuid4
+from .run_management import rename_run, default_run_name, validate_run_name
 import platform
 import subprocess
 from datetime import datetime, timezone
@@ -22,13 +26,19 @@ def git_head(directory: Path) -> str | None:
 def initialize_run(cfg: dict, src: Path) -> Path:
     out = ROOT / "outputs"
     out.mkdir(exist_ok=True)
-    stem = cfg["experiment"]["name"]
-    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    now = datetime.now(timezone.utc)
+    timestamp = now.strftime("%Y%m%dT%H%M%SZ")
+    robot = str(cfg["robot"]["name"])
+    stem = re.sub(r"[^A-Za-z0-9_-]", "_", robot) or "robot"
+    display = validate_run_name(os.environ.get("LEGGED_RUN_NAME") or default_run_name(robot, now))
     folder = out / f"{stem}_{timestamp}"
-    if folder.exists():
-        raise FileExistsError(folder)
-    folder.mkdir()
+    try:
+        folder.mkdir()
+    except FileExistsError:
+        folder = out / f"{stem}_{timestamp}_{uuid4().hex[:8]}"
+        folder.mkdir()
     write_json(folder / "experiment.json", {k: v for k, v in cfg.items() if not k.startswith("_")})
+    rename_run(folder, display, ROOT)
     write_json(folder / "observation_contract.json", contract_for(cfg))
     snapshots = folder / "configs"
     snapshots.mkdir()

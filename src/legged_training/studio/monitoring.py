@@ -17,8 +17,8 @@ def existing_runs(root: Path = ROOT) -> dict[str, Path]:
 
 
 def checkpoints(run: Path) -> list[str]:
-    items = [p.name for p in run.glob("model_*.pt") if p.is_file() and re.fullmatch(r"model_\d+\.pt", p.name)]
-    return sorted(items, key=lambda name: int(name[6:-3]), reverse=True)
+    from legged_training.run_management import checkpoint_sizes
+    return list(checkpoint_sizes(run))
 
 
 class ScalarReader:

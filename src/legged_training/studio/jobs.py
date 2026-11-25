@@ -51,7 +51,11 @@ class JobService:
               steps: int = 100, episodes: int = 3, iterations: int | None = None,
               nominal_only: bool = False, teleop: bool = False,
               livestream: bool = False, checkpoint: str = "latest",
-              from_run: Path | None = None, num_envs: int = 1, force: bool = False) -> str:
+              from_run: Path | None = None, num_envs: int = 1, force: bool = False,
+              run_name: str | None = None) -> str:
+        if run_name is not None:
+            from legged_training.run_management import validate_run_name
+            run_name = validate_run_name(run_name)
         if kind not in self.TYPES:
             raise ValueError("Unsupported job type")
         python = self.env.isaac_python()
@@ -115,6 +119,8 @@ class JobService:
         spec = {"argv": argv, "cwd": str(self.root), "env": {
             key: env[key] for key in ("LEGGED_SRC", "PYTHONUNBUFFERED", "PATH")
         }}
+        if run_name is not None and (kind in {"train", "finetune", "smoke"} or (kind == "play" and run_path is None)):
+            spec["env"]["LEGGED_RUN_NAME"] = run_name
         if livestream and kind == "play":
             spec["env"].update({"LIVESTREAM": "2", "ENABLE_CAMERAS": "1"})
         (folder / "spec.json").write_text(json.dumps(spec, indent=2) + "\n")
@@ -226,6 +232,13 @@ class JobService:
         except (OSError, ValueError, KeyError, TypeError):
             pass
         return data
+
+    def delete_checkpoints(self, run: Path, names: list[str]) -> int:
+        # Be conservative while any managed process may be opening a snapshot.
+        if self._running_heavy():
+            raise ValueError("Detén primero las ejecuciones activas de Studio")
+        from legged_training.run_management import delete_checkpoints
+        return delete_checkpoints(run, names, root=self.root)
 
     def tail(self, job_id: str, *, limit: int = 16000) -> str:
         path = Path(self.status(job_id)["logfile"])

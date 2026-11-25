@@ -151,7 +151,9 @@ def main(argv=None):
     try:
         if args.command == "export":
             from .export import export_onnx
-            export_onnx(args.run, args.checkpoint)
+            from .run_management import run_lock
+            with run_lock(Path(args.run).expanduser().resolve()):
+                export_onnx(args.run, args.checkpoint)
             return 0
         creating = args.command in ("assets", "smoke", "train", "finetune") or (
             args.command == "play" and args.run is None

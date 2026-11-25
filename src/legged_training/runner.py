@@ -84,6 +84,16 @@ def execute(args, cfg: dict, src: Path, *, app=None):
         run = initialize_run(cfg, src)
     else:
         run = Path(args.run).resolve()
+    from contextlib import ExitStack
+    from .run_management import run_lock
+    with ExitStack() as locks:
+        if args.command == "finetune":
+            locks.enter_context(run_lock(Path(args.from_run).resolve()))
+        locks.enter_context(run_lock(run))
+        return _execute_run(args, cfg, src, run, app=app)
+
+
+def _execute_run(args, cfg, src, run, *, app=None):
     from .run_link import publish_run
     publish_run(run, command=args.command)
     if args.command == "play":

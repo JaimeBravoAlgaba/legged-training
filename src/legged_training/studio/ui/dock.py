@@ -53,7 +53,7 @@ def install_dock(workspace="runs"):
  const defaultTree=()=>workspace==='experiments'?split('x',.20,leaf('catalog'),
    split('x',.68,split('y',.28,leaf('components'),leaf('parameters')),
    split('y',.42,leaf('summary'),leaf('yaml')))):split('x',.24,
-   split('y',.32,leaf('history'),split('y',.36,leaf('status'),leaf('results'))),
+   split('y',.32,leaf('history'),leaf('results')),
    split('x',.64,leaf('metrics'),leaf('console')));
  const read=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(_){return null}};
  const old=workspace==='runs'?(read(oldKey)||{}):{};
