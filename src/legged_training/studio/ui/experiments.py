@@ -1,119 +1,495 @@
-"""Select YAML components and explicitly override only launch options."""
+"""Dockable visual experiment editor backed by round-trip YAML drafts."""
 from __future__ import annotations
 
 import json
+import math
+from pathlib import Path
 
 from nicegui import ui
+import plotly.graph_objects as go
 
-from legged_training.studio.config_store import ConfigStore
-from legged_training.studio.experiment_builder import ExperimentBuilder
+from legged_training.studio.config_store import ConfigStore, ConfigError
+from legged_training.studio.drafts import ExperimentDraft, GROUPS, SELECTORS, selector
 from legged_training.studio.jobs import JobService
-from legged_training.studio.ui.catalog import configuration_editor
-from legged_training.studio.ui.layout import shell, panel_heading, notify_error
+from legged_training.studio.monitoring import existing_runs, checkpoints
+from legged_training.studio.ui.layout import shell, notify_error
+from legged_training.studio.ui.dock import install_dock, dock_panel
+from legged_training.contracts import observation_contract, observation_version
+
+LABELS = {"experiment":"Experimento", "robot":"Robot", "runtime":"Controlador",
+          "scenario":"Escenario", "agent":"Agente PPO"}
+MODES = {"train":"Entrenar PPO", "finetune":"Fine-tuning", "smoke":"Smoke test",
+         "play":"Simulación nominal", "assets":"Preparar USD"}
 
 
 @ui.page("/experiments")
 def experiments():
-    shell("/experiments", "Experimentos", "Configura y ejecuta experimentos reproducibles.")
-    with ui.tabs().classes("w-full") as tabs:
-        launch_tab = ui.tab("Lanzar", icon="play_arrow")
-        config_tab = ui.tab("Experimentos YAML", icon="description")
-        agent_tab = ui.tab("Agentes RL", icon="psychology")
-    with ui.tab_panels(tabs, value=launch_tab).classes("w-full"):
-        with ui.tab_panel(launch_tab):
-            launcher()
-        with ui.tab_panel(config_tab):
-            configuration_editor("experiments")
-        with ui.tab_panel(agent_tab):
-            configuration_editor("agents")
+    shell("/experiments", "Experimentos", "Diseña, valida y ejecuta configuraciones reproducibles.")
+    install_dock("experiments")
+    ui.add_head_html("""
+    <style>
+    .studio-main{padding:8px 0 0!important;gap:2px!important}
+    .studio-main .studio-page-title{font-size:18px}
+    .nicegui-content:has(.studio-dock){padding:8px!important;gap:8px!important}
+    .exp-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(175px,100%),1fr));gap:9px;width:100%}
+    .exp-fields>*{min-width:0}
+    .exp-file{width:100%;min-width:0}
+    .exp-file .q-btn__content{justify-content:flex-start;flex-wrap:nowrap;overflow:hidden}
+    .exp-file .block{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .exp-yaml{flex:1 1 0;min-height:150px;width:100%;overflow:auto}
+    .exp-yaml .cm-editor{height:100%}
+    </style>
+    """)
+    store, jobs = ConfigStore(), JobService()
+    names = store.names("experiments")
+    draft = ExperimentDraft(store, names[0]) if names else None
+    state = {"sync":False, "raw_pending":False, "raw_key":"experiment", "tab":"Simulación", "valid":False}
+    components = {}
+    with ui.row().classes("w-full items-center gap-2"):
+        ui.button("Nuevo desde plantilla", icon="add", on_click=lambda: save_dialog("new")).props("outline dense")
+        ui.button("Duplicar / Guardar como", icon="content_copy", on_click=lambda: save_dialog("copy")).props("outline dense")
+        ui.button("Guardar", icon="save", on_click=lambda: confirm_save()).props("outline dense")
+        ui.button("Validar", icon="fact_check", on_click=lambda: validate_action()).props("outline dense")
+        ui.button("Iniciar", icon="play_arrow", on_click=lambda: launch())
+        ui.button("Restablecer distribución", icon="dashboard_customize", on_click=lambda: ui.run_javascript("window.leggedDock.reset()")).props("flat dense")
+        dirty_label = ui.label("").classes("studio-muted text-caption")
+    with ui.element("div").classes("studio-dock"):
+        ui.element("div").classes("studio-dock-layer")
+        with dock_panel("catalog","Experimentos"), ui.card().classes("studio-panel w-full"):
+            search = ui.input("Buscar").props("outlined dense clearable").classes("w-full")
+            catalog_box = ui.column().classes("w-full gap-1")
+            with ui.row().classes("w-full gap-1"):
+                ui.button("Recargar",icon="refresh",on_click=lambda: guard(lambda: load(draft.names["experiment"] if draft else None))).props("flat dense")
+                ui.button("Renombrar",icon="drive_file_rename_outline",on_click=lambda: save_dialog("rename")).props("flat dense")
+                ui.button("Eliminar",icon="delete_outline",color="negative",on_click=lambda: delete_dialog()).props("flat dense")
+            compare = ui.select(names,label="Comparar con").props("outlined dense use-input").classes("w-full")
+            ui.button("Ver diferencias",icon="compare_arrows",on_click=lambda: compare_dialog()).props("outline dense")
+        with dock_panel("components","Componentes"), ui.card().classes("studio-panel w-full"):
+            with ui.element("div").classes("exp-fields"):
+                for key in SELECTORS:
+                    with ui.column().classes("gap-1 w-full"):
+                        components[key] = ui.select(store.names(GROUPS[key]),label=LABELS[key]).props("outlined dense use-input").classes("w-full")
+                        ui.button("Ver YAML",icon="code",on_click=lambda k=key: choose_raw(k)).props("flat dense size=sm")
+        with dock_panel("parameters","Parámetros del experimento"), ui.card().classes("studio-panel w-full"):
+            mode = ui.select(MODES,value="train",label="Operación").props("outlined dense").classes("w-full")
+            launch_fields = ui.column().classes("w-full gap-2")
+            with launch_fields:
+                with ui.row().classes("w-full items-center"):
+                    smoke_envs=ui.number("Entornos smoke",value=1,min=1,max=10000,format="%.0f").props("outlined dense")
+                    steps=ui.number("Pasos smoke",value=300,min=1,max=10000,format="%.0f").props("outlined dense")
+                    livestream=ui.switch("WebRTC")
+                    force=ui.switch("Regenerar USD")
+                source=ui.select({},label="Entrenamiento de origen").props("outlined dense use-input").classes("w-full")
+                cp=ui.select(["latest"],value="latest",label="Checkpoint").props("outlined dense").classes("w-full")
+            tabs = ui.tabs().props("dense outside-arrows mobile-arrows").classes("w-full")
+            categories=("Simulación","Robot","Controlador","Política","Comandos","Rewards","PPO","Terminación")
+            with tabs:
+                tab_items={name:ui.tab(name) for name in categories}
+            param_box=ui.column().classes("w-full gap-2")
+        with dock_panel("summary","Resumen y validación"), ui.card().classes("studio-panel w-full"):
+            validation = ui.label("Borrador pendiente de validar").classes("studio-muted")
+            summary_box=ui.column().classes("w-full gap-1")
+            ui.button("Validar configuración",icon="fact_check",on_click=lambda: validate_action()).props("outline dense")
+        with dock_panel("yaml","YAML del borrador"), ui.card().classes("studio-panel w-full").style("gap:6px"):
+            raw_select=ui.select(LABELS,value="experiment",label="Archivo").props("outlined dense").classes("w-full")
+            raw_status=ui.label("Cambios visuales reflejados aquí").classes("studio-muted text-caption")
+            with ui.row().classes("w-full gap-1"):
+                ui.button("Aplicar YAML",icon="check",on_click=lambda: apply_raw()).props("outline dense")
+                ui.button("Descartar edición",icon="undo",on_click=lambda: refresh_raw()).props("flat dense")
+            raw=ui.codemirror("",language="yaml").classes("exp-yaml").style("height:100%")
 
+    def browser_dirty():
+        flag=bool((draft and draft.dirty) or state["raw_pending"])
+        dirty_label.text="● Cambios sin guardar" if flag else "Sin cambios"
+        ui.run_javascript("window.studioExperimentDirty="+("true" if flag else "false")+";"
+            "if(!window.studioExperimentGuard){window.studioExperimentGuard=true;"
+            "window.addEventListener('beforeunload',e=>{if(window.studioExperimentDirty){e.preventDefault();e.returnValue='';}});}")
 
-def launcher():
-    store, builder, jobs = ConfigStore(), ExperimentBuilder(), JobService()
-    with ui.card().classes("studio-panel w-full"):
-        panel_heading("Componentes", "Selecciona los YAML existentes. Los originales no se modifican.")
-        def selector(group, label):
-            names = store.names(group)
-            return ui.select(names, value=names[0] if names else None, label=label).props("outlined dense").classes("w-full")
-        with ui.grid(columns=2).classes("w-full gap-3"):
-            experiment = selector("experiments", "Experimento")
-            robot = selector("robots", "Robot")
-            controller = selector("controllers", "Controlador")
-            scenario = selector("scenarios", "Escenario")
-            agent = selector("agents", "Agente RL")
-            mode = ui.select({"smoke":"Smoke test", "assets":"Preparar USD", "play":"Simulación nominal", "train":"Entrenar PPO"},
-                             value="train", label="Operación").props("outlined dense").classes("w-full")
-        with ui.row().classes("w-full items-center gap-3"):
-            num_envs = ui.number("Entornos (override)", min=1, max=10000, format="%.0f").props("outlined dense")
-            iterations = ui.number("Iteraciones (override)", min=1, max=1000000, format="%.0f").props("outlined dense")
-            steps = ui.number("Pasos smoke", value=300, min=1, max=10000, format="%.0f").props("outlined dense")
-            headless = ui.select({"yaml":"Según YAML", "headless":"Headless", "gui":"Gráfico"}, value="yaml",
-                                 label="Visualización").props("outlined dense")
-            livestream = ui.switch("WebRTC (play)", value=False)
-        defaults = ui.label("").classes("studio-muted")
-        def set_if_available(widget, value):
-            if value in widget.options:
-                widget.value = value
-        def template_changed(_=None):
-            if not experiment.value:
-                return
-            data = store.validate(store.read("experiments", experiment.value))
-            set_if_available(robot, data.get("robot", {}).get("name"))
-            set_if_available(controller, data.get("controller", {}).get("config"))
-            set_if_available(scenario, data.get("scenario", {}).get("config", data.get("scenario", {}).get("name")))
-            set_if_available(agent, data.get("agent", {}).get("config"))
-            num_envs.value = None
-            iterations.value = None
-            defaults.text = f"YAML: {data.get('simulation', {}).get('num_envs', '?')} entornos · {data.get('agent', {}).get('max_iterations', '?')} iteraciones. Campos vacíos conservan el YAML."
-        experiment.on_value_change(template_changed)
-        template_changed()
-        def reload_options():
-            for group, widget in (("experiments", experiment), ("robots", robot), ("controllers", controller),
-                                  ("scenarios", scenario), ("agents", agent)):
-                names = store.names(group)
-                widget.set_options(names, value=widget.value if widget.value in names else (names[0] if names else None))
-            template_changed()
-        ui.button("Actualizar catálogo", icon="refresh", on_click=reload_options).props("flat")
-        def configure_mode(_=None):
-            num_envs.set_visibility(mode.value == "train")
-            iterations.set_visibility(mode.value == "train")
-            steps.set_visibility(mode.value == "smoke")
-            headless.set_visibility(mode.value == "train")
-            livestream.set_visibility(mode.value == "play")
-        mode.on_value_change(configure_mode)
-        configure_mode()
-        preview = ui.code("", language="json").classes("w-full").style("max-height:400px;overflow:auto")
-        def prepare(dry=False):
-            edits = {}
-            if mode.value == "train":
-                if num_envs.value is not None:
-                    edits["simulation.num_envs"] = int(num_envs.value)
-                if iterations.value is not None:
-                    edits["agent.max_iterations"] = int(iterations.value)
-                if headless.value != "yaml":
-                    edits["simulation.headless"] = headless.value == "headless"
-            elif mode.value in {"smoke", "play"}:
-                edits["simulation.num_envs"] = 1
-            return builder.create(experiment=experiment.value, robot=robot.value, controller=controller.value,
-                                  scenario=scenario.value, agent=agent.value, changes={"experiment": edits}, preview=dry)
-        def validate():
+    def guard(action):
+        if not ((draft and draft.dirty) or state["raw_pending"]):
+            action();return
+        with ui.dialog() as dialog, ui.card():
+            ui.label("Hay cambios sin guardar. ¿Descartar y continuar?")
+            ui.button("Cancelar",on_click=dialog.close).props("flat")
+            ui.button("Descartar",color="negative",on_click=lambda:(dialog.close(),action()))
+        dialog.open()
+
+    def ensure_raw():
+        if state["raw_pending"]:
+            raise ConfigError("Aplica o descarta primero la edición YAML pendiente")
+
+    def refresh_catalog():
+        catalog_box.clear()
+        with catalog_box:
+            for name in store.names("experiments"):
+                if str(search.value or "").lower() not in name.lower():
+                    continue
+                try:
+                    data=store.validate(store.read("experiments",name))
+                    detail=f"{data.get('robot',{}).get('name','?')} · {data.get('controller',{}).get('mode','?')}"
+                except Exception:
+                    detail="YAML inválido"
+                with ui.column().classes("w-full gap-0"):
+                    ui.button(name,icon="science",on_click=lambda n=name:guard(lambda:load(n))).props("flat dense align=left").classes("exp-file"+(" text-primary" if draft and name==draft.names["experiment"] else ""))
+                    ui.label(detail).classes("studio-muted text-caption").style("padding-left:28px")
+        available=store.names("experiments")
+        compare.set_options(available,value=compare.value if compare.value in available else None)
+
+    def load(name):
+        nonlocal draft
+        try:
+            draft=ExperimentDraft(store,name or store.names("experiments")[0])
+            state.update(raw_pending=False,valid=False)
+            sync_all()
+        except Exception as exc: notify_error(exc)
+
+    def refresh_raw():
+        state["sync"]=True
+        try:
+            raw.value=draft.documents()["experiment"] if draft and state["raw_key"]=="experiment" else (draft.texts[state["raw_key"]] if draft else "")
+            raw_select.value=state["raw_key"]
+            state["raw_pending"]=False
+            raw_status.text="YAML del borrador · aplica las ediciones manuales"
+        finally:
+            state["sync"]=False
+        browser_dirty()
+
+    def choose_raw(key):
+        try:
+            ensure_raw()
+            state["raw_key"]=key
+            refresh_raw()
+        except Exception as exc:
+            state["sync"]=True
+            raw_select.value=state["raw_key"]
+            state["sync"]=False
+            notify_error(exc)
+
+    def raw_changed(_):
+        if not state["sync"]:
+            state["raw_pending"]=True
+            raw_status.text="Edición YAML pendiente de aplicar"
+            browser_dirty()
+
+    def apply_raw():
+        try:
+            if not draft:return
+            key=state["raw_key"]
+            value=str(raw.value)
+            data=store.validate(value)
+            if key=="experiment":
+                # Component selectors are edited via the component panel, not
+                # arbitrary paths pasted into the experiment document.
+                expected=draft.documents()["experiment"]
+                parsed=store.validate(expected)
+                for section in ("robot","controller","scenario"):
+                    if data.get(section)!=parsed.get(section):
+                        raise ConfigError("Cambia los componentes desde el panel Componentes; edita sus parámetros en su YAML")
+                if data.get("agent",{}).get("config")!=parsed["agent"]["config"]:
+                    raise ConfigError("Selecciona el agente desde Componentes")
+            draft.texts[key]=value
+            state["raw_pending"]=False
+            state["valid"]=False
+            refresh_raw()
+            render_fields()
+            update_summary()
+            ui.notify("YAML aplicado al borrador",type="positive")
+        except Exception as exc:notify_error(exc)
+
+    def sync_all():
+        state["sync"]=True
+        try:
+            for key,widget in components.items():
+                widget.set_options(store.names(GROUPS[key]),value=draft.names[key] if draft else None)
+        finally:state["sync"]=False
+        refresh_catalog();refresh_raw();render_fields();update_summary();configure_mode()
+
+    def changed_component(key,value):
+        if state["sync"] or not draft:return
+        try:
+            ensure_raw()
+            if value==draft.names[key]:return
+            def apply():
+                draft.select(key,value)
+                state["valid"]=False
+                sync_all()
+            if draft.texts[key]!=draft.original[key]:
+                with ui.dialog() as dialog, ui.card():
+                    ui.label("Cambiar componente descarta sus modificaciones de borrador.")
+                    ui.button("Cancelar",on_click=lambda:(dialog.close(),sync_all())).props("flat")
+                    ui.button("Cambiar",on_click=lambda:(dialog.close(),apply()))
+                dialog.open()
+            else:apply()
+        except Exception as exc:
+            notify_error(exc)
+            state["sync"]=True
+            components[key].value=draft.names[key]
+            state["sync"]=False
+
+    def set_value(key,path,value,widget=None):
+        try:
+            ensure_raw()
+            draft.patch(key,{path:value})
+            state["valid"]=False
+            refresh_raw()
+            update_summary()
+        except Exception as exc:
+            notify_error(exc)
+            if widget is not None:
+                state["sync"]=True
+                widget.value=ConfigStore.get_nested(draft.data(key),path)
+                state["sync"]=False
+
+    def field(key,path,label,kind=None,minimum=None):
+        value=ConfigStore.get_nested(draft.data(key),path)
+        if value is None:return
+        if isinstance(value,bool):
+            widget=ui.switch(label,value=value)
+            widget.on_value_change(lambda e:set_value(key,path,bool(e.value),widget) if not state["sync"] else None)
+        elif isinstance(value,(int,float)):
+            integer=kind=="int" or (kind is None and type(value) is int)
+            widget=ui.number(label,value=value,min=minimum,format="%.0f" if integer else "%.8g").props("outlined dense").classes("w-full")
+            def numeric(e):
+                if state["sync"] or e.value is None:return
+                set_value(key,path,int(e.value) if integer else float(e.value),widget)
+            widget.on_value_change(numeric)
+        elif isinstance(value,list):
+            widget=ui.input(label,value=json.dumps(value)).props("outlined dense").classes("w-full")
+            def apply_list():
+                try:
+                    result=json.loads(widget.value)
+                    if not isinstance(result,list):raise ValueError("Introduce una lista JSON")
+                    set_value(key,path,result)
+                except Exception as exc:notify_error(exc)
+            widget.on("blur",lambda:apply_list())
+            widget.on("keydown.enter",lambda:apply_list())
+        elif isinstance(value,str):
+            widget=ui.input(label,value=value).props("outlined dense").classes("w-full")
+            widget.on("blur",lambda:set_value(key,path,str(widget.value)) if not state["sync"] else None)
+        else:return
+
+    def fields(key,items):
+        with ui.element("div").classes("exp-fields"):
+            for path,label,*kind in items:
+                field(key,path,label,*kind)
+
+    def reward_chart():
+        data=draft.data("experiment")["rewards"]
+        sigmas=data.get("sigmas",{})
+        if not sigmas:return
+        fig=go.Figure()
+        for key,s in sigmas.items():
             try:
-                _, cfg = prepare(True)
-                preview.content = json.dumps({k:v for k,v in cfg.items() if not k.startswith("_")}, indent=2)
-                ui.notify("Configuración válida", type="positive")
-            except Exception as exc:
-                notify_error(exc)
-        def launch():
+                s=float(s);w=float(data[key])
+                if s<=0:continue
+                x=[i*3*s/100 for i in range(101)]
+                fig.add_scatter(x=x,y=[w*math.exp(-(e/s)**2) for e in x],name=key,mode="lines")
+            except (TypeError,ValueError):continue
+        fig.update_layout(template="plotly_dark",height=220,margin=dict(l=40,r=10,t=12,b=38),
+            xaxis_title="Magnitud del error (unidad de cada término)",legend=dict(orientation="h",y=-.3))
+        ui.plotly(fig).classes("w-full")
+        ui.label("V2: recompensa instantánea antes de multiplicar por dt; ejes con unidades diferentes.").classes("studio-muted text-caption")
+
+    def render_fields():
+        param_box.clear()
+        if not draft:return
+        category=state["tab"]
+        with param_box:
+            if category=="Simulación":
+                fields("experiment",[("simulation.num_envs","Entornos","int"),("simulation.physics_hz","Física (Hz)","float"),
+                    ("policy.frequency_hz","Política (Hz)","float"),("simulation.episode_length_s","Episodio (s)","float"),
+                    ("experiment.seed","Seed","int"),("agent.max_iterations","Iteraciones","int"),
+                    ("simulation.device","Dispositivo"),("simulation.headless","Headless")])
+            elif category=="Robot":
+                fields("robot",[("base_height_m","Altura inicial (m)","float"),("foot_radius_m","Radio pie (m)","float"),
+                    ("effort_limit_nm","Límite de par (Nm)","float"),("description_repo","Repositorio")])
+            elif category=="Controlador":
+                fields("runtime",[("controller.kp","Kp","float"),("controller.kd","Kd","float"),
+                    ("locomotion.base_height","Altura base (m)","float"),("locomotion.period","Periodo marcha (s)","float"),
+                    ("locomotion.duty","Duty factor","float"),("locomotion.swing_height","Swing (m)","float"),
+                    ("locomotion.stance_controller.mass_kg","Masa (kg)","float"),("locomotion.contact_feedback","Feedback contactos"),
+                    ("locomotion.pause_when_idle","Pausa en reposo"),("scheduler.controller_hz","Controller Hz","float"),
+                    ("scheduler.estimator_hz","Estimator Hz","float"),("scheduler.locomotion_hz","Locomotion Hz","float"),
+                    ("scheduler.residual_hz","Residual Hz","float")])
+            elif category=="Política":
+                fields("experiment",[("policy.action_scale_rad","Escala residual (rad)","float"),("policy.frequency_hz","Frecuencia (Hz)","float")])
+                fields("runtime",[("safety.residual_max_q","Límite residual (rad)","float")])
+                try:
+                    contract=observation_contract(observation_version(draft.data("experiment")))
+                    ui.label(f"V{contract['version']} · {contract['total_dim']} observaciones · {contract['action_dim']} acciones")
+                    with ui.expansion("Contrato de observaciones").classes("w-full"):
+                        for item in contract["fields"]:ui.label(f"{item['name']} · {item['size']}").classes("text-caption")
+                except Exception as exc:ui.label(str(exc))
+            elif category=="Comandos":
+                fields("scenario",[("vx_range","vx [min,max] m/s"),("vy_range","vy [min,max] m/s"),("wz_range","wz [min,max] rad/s"),
+                    ("resample_s","Remuestreo (s)","float"),("friction","Fricción","float"),("contact_force_threshold_n","Contacto (N)","float")])
+                mix=draft.data("scenario").get("command_mixture")
+                if mix is not None:
+                    ui.label("Distribución de comandos · probabilidades de 0 a 1").classes("text-weight-medium")
+                    fields("scenario",[(f"command_mixture.{k}",label,"float") for k,label in
+                        [("combined","Combinados"),("longitudinal","Longitudinal"),("lateral","Lateral"),("rotation","Rotación"),("stand","Stand")]])
+                else:ui.label("Muestreo combinado uniforme. Selecciona flat_ground_mixed para utilizar una mezcla.").classes("studio-muted")
+            elif category=="Rewards":
+                data=draft.data("experiment")["rewards"]
+                for k,v in data.items():
+                    if k=="sigmas":continue
+                    with ui.row().classes("w-full items-center gap-2 no-wrap"):
+                        ui.label(k).classes("flex-1 text-caption").style("min-width:0;overflow-wrap:anywhere")
+                        field("experiment",f"rewards.{k}","Peso","float")
+                        if k in data.get("sigmas",{}):field("experiment",f"rewards.sigmas.{k}","Sigma","float")
+                ui.label("Peso cero desactiva el término.").classes("studio-muted text-caption")
+                ui.button("Visualizar curvas",icon="show_chart",on_click=lambda:show_rewards()).props("outline dense")
+            elif category=="PPO":
+                fields("agent",[("num_steps_per_env","Steps per env","int"),("save_interval","Save interval","int"),
+                    ("policy.actor_hidden_dims","Actor hidden dims"),("policy.critic_hidden_dims","Critic hidden dims"),
+                    ("policy.activation","Activación"),("policy.init_noise_std","Noise std","float"),
+                    ("policy.actor_obs_normalization","Normalizar actor"),("policy.critic_obs_normalization","Normalizar crítico"),
+                    ("algorithm.num_learning_epochs","Learning epochs","int"),("algorithm.num_mini_batches","Minibatches","int"),
+                    ("algorithm.learning_rate","Learning rate","float"),("algorithm.schedule","Schedule"),
+                    ("algorithm.gamma","Gamma","float"),("algorithm.lam","Lambda","float"),
+                    ("algorithm.desired_kl","Desired KL","float"),("algorithm.entropy_coef","Entropy coef","float"),
+                    ("algorithm.clip_param","Clip","float"),("algorithm.value_loss_coef","Value loss coef","float"),
+                    ("algorithm.max_grad_norm","Max grad norm","float"),("algorithm.use_clipped_value_loss","Clipped value loss")])
+            elif category=="Terminación":
+                fields("experiment",[("termination.min_height_m","Altura mínima (m)","float"),("termination.max_tilt_rad","Inclinación máxima (rad)","float")])
+
+    def show_rewards():
+        with ui.dialog() as dialog,ui.card().classes("w-full").style("max-width:800px"):
+            reward_chart();ui.button("Cerrar",on_click=dialog.close)
+        dialog.open()
+
+    def update_summary():
+        summary_box.clear()
+        validation.text="Configuración validada" if state["valid"] else "Borrador pendiente de validar"
+        if not draft:return
+        with summary_box:
             try:
-                spec, cfg = prepare()
-                kind = mode.value
-                identity = jobs.start(kind, experiment_path=spec,
-                                      name=f"{cfg['robot']['name']} · {cfg['controller']['mode']} · {kind}",
-                                      steps=int(steps.value or 300), nominal_only=kind=="play", teleop=kind=="play",
-                                      livestream=kind=="play" and bool(livestream.value))
-                ui.navigate.to(f"/runs?job={identity}")
-            except Exception as exc:
-                notify_error(exc)
-        with ui.row():
-            ui.button("Validar / previsualizar", icon="fact_check", on_click=validate).props("outline")
-            ui.button("Iniciar", icon="play_arrow", on_click=launch)
+                cfg=draft.data("experiment")
+                ui.label(f"{draft.data('robot')['name']} · {draft.data('runtime')['locomotion']['control_mode']} · {draft.data('scenario')['name']}").classes("text-weight-medium")
+                for label,value in draft.summary().items():
+                    with ui.row().classes("w-full justify-between items-center no-wrap gap-1"):
+                        ui.label(label).classes("studio-muted text-caption")
+                        ui.label(f"{value:,}" if isinstance(value,(float,int)) else str(value)).classes("text-caption text-weight-medium")
+                mix=draft.data("scenario").get("command_mixture")
+                if mix is not None:
+                    total=sum(float(v) for v in mix.values())
+                    ui.label(f"Probabilidades: {total*100:.2f} %").classes("text-positive" if abs(total-1)<1e-6 else "text-negative")
+                tilt=float(cfg["termination"]["max_tilt_rad"])
+                ui.label(f"Límite de inclinación: {math.degrees(tilt):.1f}°").classes("studio-muted text-caption")
+            except Exception as exc:ui.label(str(exc)).classes("text-negative text-caption")
+        browser_dirty()
+
+    def configure_mode():
+        m=mode.value
+        smoke_envs.set_visibility(m=="smoke");steps.set_visibility(m=="smoke")
+        livestream.set_visibility(m=="play");force.set_visibility(m=="assets")
+        source.set_visibility(m=="finetune");cp.set_visibility(m=="finetune")
+        if m=="finetune":
+            runs={n:n for n,p in existing_runs().items() if checkpoints(p)}
+            source.set_options(runs,value=source.value if source.value in runs else next(iter(runs),None))
+            refresh_cp()
+        state["valid"]=False
+        validation.text="Borrador pendiente de validar"
+
+    def refresh_cp():
+        run=existing_runs().get(source.value)
+        cp.set_options(["latest"]+(checkpoints(run) if run else []),value="latest")
+
+    def validate(show=True):
+        ensure_raw()
+        if not draft:raise ConfigError("Selecciona un experimento")
+        draft.build(preview=True,mode=mode.value,smoke_envs=int(smoke_envs.value or 1))
+        if mode.value=="finetune":
+            run=existing_runs().get(source.value)
+            if not run:raise ConfigError("Selecciona un entrenamiento de origen")
+            draft.check_finetune(run)
+        state["valid"]=True;update_summary()
+        if show:ui.notify("Configuración válida",type="positive")
+
+    def validate_action():
+        try:validate()
+        except Exception as exc:state["valid"]=False;validation.text=str(exc);notify_error(exc)
+
+    def launch():
+        try:
+            validate(False)
+            m=mode.value
+            spec,cfg=draft.build(mode=m,smoke_envs=int(smoke_envs.value or 1))
+            identity=jobs.start(m,experiment_path=spec,name=f"{draft.names['experiment']} · {m}",
+                steps=int(steps.value or 300),num_envs=int(smoke_envs.value or 1),
+                nominal_only=m=="play",teleop=m=="play",livestream=m=="play" and bool(livestream.value),
+                force=m=="assets" and bool(force.value),from_run=existing_runs().get(source.value) if m=="finetune" else None,
+                checkpoint=cp.value or "latest")
+            ui.run_javascript("window.studioExperimentDirty=false")
+            ui.navigate.to(f"/runs?job={identity}")
+        except Exception as exc:notify_error(exc)
+
+    def confirm_save():
+        if not draft:return
+        with ui.dialog() as dialog,ui.card():
+            ui.label("Guardar sobre los YAML originales. Los componentes compartidos pueden afectar a otros experimentos.")
+            ui.button("Cancelar",on_click=dialog.close).props("flat")
+            def save():
+                try:
+                    ensure_raw();name=draft.save();dialog.close();load(name)
+                except Exception as exc:notify_error(exc)
+            ui.button("Guardar",on_click=save)
+        dialog.open()
+
+    def save_dialog(kind):
+        if not draft:return
+        with ui.dialog() as dialog,ui.card():
+            ui.label("Crear una variante independiente" if kind!="rename" else "Renombrar el experimento (sin eliminar componentes compartidos)")
+            target=ui.input("Nombre",value=draft.names["experiment"]+"_copy").props("outlined dense")
+            ui.button("Cancelar",on_click=dialog.close).props("flat")
+            def save():
+                try:
+                    ensure_raw();old=draft.names["experiment"]
+                    name=draft.save(str(target.value))
+                    if kind=="rename":store.remove("experiments",old)
+                    dialog.close();load(name)
+                except Exception as exc:notify_error(exc)
+            ui.button("Confirmar",on_click=save)
+        dialog.open()
+
+    def delete_dialog():
+        if not draft:return
+        with ui.dialog() as dialog,ui.card():
+            ui.label(f"Eliminar {draft.names['experiment']}.yaml? No se eliminan componentes ni runs.")
+            ui.button("Cancelar",on_click=dialog.close).props("flat")
+            def remove():
+                try:
+                    if len(store.names("experiments"))<=1:raise ConfigError("Conserva al menos una plantilla")
+                    store.remove("experiments",draft.names["experiment"]);dialog.close();load(None)
+                except Exception as exc:notify_error(exc)
+            ui.button("Eliminar",color="negative",on_click=remove)
+        dialog.open()
+
+    def compare_dialog():
+        try:
+            ensure_raw()
+            if not compare.value:raise ConfigError("Selecciona otro experimento")
+            rows=draft.compare(ExperimentDraft(store,compare.value))
+            with ui.dialog() as dialog,ui.card().classes("w-full").style("max-width:1000px;max-height:85vh;overflow:auto"):
+                ui.label(f"Diferencias: {draft.names['experiment']} ↔ {compare.value}")
+                ui.table(columns=[{"name":"key","label":"Parámetro","field":"key"},
+                    {"name":"a","label":"Borrador","field":"a"},{"name":"b","label":"Comparado","field":"b"}],
+                    rows=[{"key":k,"a":json.dumps(a),"b":json.dumps(b)} for k,a,b in rows],row_key="key",pagination=20).classes("w-full")
+                ui.button("Cerrar",on_click=dialog.close)
+            dialog.open()
+        except Exception as exc:notify_error(exc)
+
+    for key,widget in components.items():
+        widget.on_value_change(lambda e,k=key:changed_component(k,e.value))
+    raw_select.on_value_change(lambda e:choose_raw(e.value) if not state["sync"] else None)
+    raw.on_value_change(raw_changed)
+    search.on_value_change(lambda _:refresh_catalog())
+    mode.on_value_change(lambda _:configure_mode())
+    source.on_value_change(lambda _:refresh_cp())
+    def tab_changed(e):
+        state["tab"]=e.value if isinstance(e.value,str) else getattr(e.value,"name","Simulación")
+        render_fields()
+    tabs.on_value_change(tab_changed)
+    # All explicit validation buttons use the same exception-safe action.
+    sync_all()
+    ui.timer(.2,lambda:ui.run_javascript("window.leggedDock.init()"),once=True)
