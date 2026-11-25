@@ -11,7 +11,7 @@ import plotly.graph_objects as go
 from legged_training.studio.config_store import ConfigStore, ConfigError
 from legged_training.studio.drafts import ExperimentDraft, GROUPS, SELECTORS, selector
 from legged_training.studio.jobs import JobService
-from legged_training.studio.monitoring import existing_runs, checkpoints
+from legged_training.studio.monitoring import training_runs, checkpoints
 from legged_training.studio.ui.layout import shell, notify_error
 from legged_training.studio.ui.dock import install_dock, dock_panel
 from legged_training.contracts import contract_for
@@ -19,12 +19,11 @@ from legged_training.run_management import default_run_name, run_name
 
 LABELS = {"experiment":"Experimento", "robot":"Robot", "runtime":"Controlador",
           "scenario":"Escenario", "agent":"Agente PPO"}
-MODES = {"train":"Entrenar PPO", "finetune":"Fine-tuning", "smoke":"Smoke test",
-         "play":"Simulación nominal", "assets":"Preparar USD"}
+MODES = {"train":"Desde cero", "finetune":"Desde checkpoint (fine-tuning)"}
 
 
 @ui.page("/experiments")
-def experiments():
+def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "latest"):
     shell("/experiments", "Experimentos", "Diseña, valida y ejecuta configuraciones reproducibles.")
     install_dock("experiments")
     ui.add_head_html("""
@@ -44,7 +43,7 @@ def experiments():
     store, jobs = ConfigStore(), JobService()
     names = store.names("experiments")
     draft = None
-    for candidate in names:
+    for candidate in ([experiment] if experiment in names else []) + names:
         try:
             draft = ExperimentDraft(store, candidate)
             break
@@ -57,11 +56,10 @@ def experiments():
         ui.button("Duplicar / Guardar como", icon="content_copy", on_click=lambda: save_dialog("copy")).props("outline dense")
         ui.button("Guardar", icon="save", on_click=lambda: confirm_save()).props("outline dense")
         ui.button("Validar", icon="fact_check", on_click=lambda: validate_action()).props("outline dense")
-        ui.button("Iniciar", icon="play_arrow", on_click=lambda: launch())
+        ui.button("Entrenar", icon="play_arrow", on_click=lambda: training_dialog())
         ui.button("Restablecer distribución", icon="dashboard_customize", on_click=lambda: ui.run_javascript("window.leggedDock.reset()")).props("flat dense")
         dirty_label = ui.label("").classes("studio-muted text-caption")
-        run_name_input = ui.input("Nombre de la ejecución", placeholder="robot_AAAA-MM-DD").props("outlined dense clearable").classes("w-64")
-        run_name_input.tooltip("Vacío: robot_fecha. No cambia el nombre del experimento ni sus YAML.")
+
     with ui.element("div").classes("studio-dock") as workspace:
         ui.element("div").classes("studio-dock-layer")
         with dock_panel("catalog","Experimentos"), ui.card().classes("studio-panel w-full"):
@@ -80,16 +78,6 @@ def experiments():
                         components[key] = ui.select(store.names(GROUPS[key]),label=LABELS[key]).props("outlined dense use-input").classes("w-full")
                         ui.button("Ver YAML",icon="code",on_click=lambda k=key: choose_raw(k)).props("flat dense size=sm")
         with dock_panel("parameters","Parámetros del experimento"), ui.card().classes("studio-panel w-full"):
-            mode = ui.select(MODES,value="train",label="Operación").props("outlined dense").classes("w-full")
-            launch_fields = ui.column().classes("w-full gap-2")
-            with launch_fields:
-                with ui.row().classes("w-full items-center"):
-                    smoke_envs=ui.number("Entornos smoke",value=1,min=1,max=10000,format="%.0f").props("outlined dense")
-                    steps=ui.number("Pasos smoke",value=300,min=1,max=10000,format="%.0f").props("outlined dense")
-                    livestream=ui.switch("WebRTC")
-                    force=ui.switch("Regenerar USD")
-                source=ui.select({},label="Entrenamiento de origen").props("outlined dense use-input").classes("w-full")
-                cp=ui.select(["latest"],value="latest",label="Checkpoint").props("outlined dense").classes("w-full")
             tabs = ui.tabs().props("dense outside-arrows mobile-arrows").classes("w-full")
             categories=("Simulación","Robot","Controlador","Política","Comandos","Rewards","PPO","Terminación")
             with tabs:
@@ -218,7 +206,7 @@ def experiments():
             for key,widget in components.items():
                 widget.set_options(store.names(GROUPS[key]),value=draft.names[key] if draft else None)
         finally:state["sync"]=False
-        refresh_catalog();refresh_raw();render_fields();update_summary();configure_mode()
+        refresh_catalog();refresh_raw();render_fields();update_summary()
 
     def changed_component(key,value):
         if state["sync"] or not draft:return
@@ -415,60 +403,76 @@ def experiments():
             except Exception as exc:ui.label(str(exc)).classes("text-negative text-caption")
         browser_dirty()
 
-    def configure_mode():
-        m=mode.value
-        smoke_envs.set_visibility(m=="smoke");steps.set_visibility(m=="smoke")
-        livestream.set_visibility(m=="play");force.set_visibility(m=="assets")
-        source.set_visibility(m=="finetune");cp.set_visibility(m=="finetune")
-        if m=="finetune":
-            runs={n:f"{run_name(p)} · {n}" for n,p in existing_runs().items() if checkpoints(p)}
-            source.set_options(runs,value=source.value if source.value in runs else next(iter(runs),None))
-            refresh_cp()
-        state["valid"]=False
-        validation.text="Borrador pendiente de validar"
-
-    def refresh_cp():
-        run=existing_runs().get(source.value)
-        cp.set_options(["latest"]+(checkpoints(run) if run else []),value="latest")
-
     def validate(show=True):
         ensure_raw()
-        if not draft:raise ConfigError("Selecciona un experimento")
-        draft.build(preview=True,mode=mode.value,smoke_envs=int(smoke_envs.value or 1))
-        if mode.value=="finetune":
-            run=existing_runs().get(source.value)
-            if not run:raise ConfigError("Selecciona un entrenamiento de origen")
-            draft.check_finetune(run)
-        state["valid"]=True;update_summary()
-        if show:ui.notify("Configuración válida",type="positive")
+        if not draft:
+            raise ConfigError("Selecciona un experimento")
+        draft.build(preview=True)
+        state["valid"]=True
+        update_summary()
+        if show:
+            ui.notify("Configuración válida",type="positive")
 
     def validate_action():
         try:validate()
         except Exception as exc:state["valid"]=False;validation.text=str(exc);notify_error(exc)
 
-    def launch():
+    def training_dialog():
         try:
             validate(False)
-            m=mode.value
-            spec,cfg=draft.build(mode=m,smoke_envs=int(smoke_envs.value or 1))
-            display = str(run_name_input.value or "").strip() or default_run_name(cfg["robot"]["name"])
-            identity=jobs.start(m,experiment_path=spec,name=display,run_name=display,
-                steps=int(steps.value or 300),num_envs=int(smoke_envs.value or 1),
-                nominal_only=m=="play",teleop=m=="play",livestream=m=="play" and bool(livestream.value),
-                force=m=="assets" and bool(force.value),from_run=existing_runs().get(source.value) if m=="finetune" else None,
-                checkpoint=cp.value or "latest")
-            ui.run_javascript("window.studioExperimentDirty=false")
-            ui.navigate.to(f"/runs?job={identity}")
+            runs={n:f"{run_name(p)} · {n}" for n,p in training_runs(jobs).items() if checkpoints(p)}
+            with ui.dialog() as dialog, ui.card().classes("w-full").style("max-width:640px"):
+                ui.label("Nuevo entrenamiento PPO").classes("text-h6")
+                ui.label(draft.names["experiment"]).classes("studio-muted")
+                display=ui.input("Nombre de la ejecución",value=default_run_name(draft.data("robot")["name"])).props("outlined dense").classes("w-full")
+                mode=ui.radio(MODES,value="finetune" if from_run in runs else "train")
+                with ui.column().classes("w-full") as source_fields:
+                    source=ui.select(runs,value=from_run if from_run in runs else next(iter(runs),None),label="Entrenamiento de origen").props("outlined dense use-input").classes("w-full")
+                    cp=ui.select(["latest"],value="latest",label="Checkpoint").props("outlined dense").classes("w-full")
+                    ui.label("Se inicia un nuevo run sin recuperar el optimizador ni la numeración.").classes("studio-muted text-caption")
+                def update_source(preferred="latest"):
+                    path=training_runs(jobs).get(source.value)
+                    options=["latest"]+(checkpoints(path) if path else [])
+                    cp.set_options(options,value=preferred if preferred in options else "latest")
+                def update_mode():
+                    source_fields.set_visibility(mode.value=="finetune")
+                source.on_value_change(lambda _:update_source())
+                mode.on_value_change(lambda _:update_mode())
+                update_source(checkpoint)
+                update_mode()
+                ui.label("Se congelará la configuración actual, incluidos los cambios del borrador. Guardar el experimento no es obligatorio.").classes("studio-muted text-caption")
+                def launch():
+                    try:
+                        validate(False)
+                        m=mode.value
+                        path=training_runs(jobs).get(source.value) if m=="finetune" else None
+                        if m=="finetune":
+                            if path is None:raise ConfigError("Selecciona un entrenamiento de origen")
+                            draft.check_finetune(path)
+                        spec,cfg=draft.build(mode=m)
+                        name=str(display.value or "").strip() or default_run_name(cfg["robot"]["name"])
+                        identity=jobs.start(m,experiment_path=spec,name=name,run_name=name,from_run=path,checkpoint=cp.value or "latest")
+                        dialog.close()
+                        ui.run_javascript("window.studioExperimentDirty=false")
+                        ui.navigate.to(f"/runs?job={identity}")
+                    except Exception as exc:notify_error(exc)
+                with ui.row().classes("w-full justify-end"):
+                    ui.button("Cancelar",on_click=dialog.close).props("flat")
+                    ui.button("Iniciar entrenamiento",icon="play_arrow",on_click=launch)
+            dialog.open()
         except Exception as exc:notify_error(exc)
 
     def confirm_save():
         if not draft:return
         with ui.dialog() as dialog,ui.card():
-            ui.label("Guardar sobre los YAML originales. Los componentes compartidos pueden afectar a otros experimentos.")
+            ui.label("Guardar los cambios del experimento").classes("text-weight-medium")
+            ui.label("Los cambios de componentes se guardan de forma privada para este experimento por defecto.").classes("studio-muted text-caption")
+            shared=ui.checkbox("Actualizar también los componentes compartidos",value=False)
+            ui.label("La actualización compartida afecta a otros experimentos que utilicen esos YAML.").classes("text-warning text-caption")
             ui.button("Cancelar",on_click=dialog.close).props("flat")
             def save():
                 try:
-                    ensure_raw();name=draft.save();dialog.close();load(name)
+                    ensure_raw();name=draft.save(shared=bool(shared.value));dialog.close();load(name)
                 except Exception as exc:notify_error(exc)
             ui.button("Guardar",on_click=save)
         dialog.open()
@@ -521,8 +525,6 @@ def experiments():
     raw_select.on_value_change(lambda e:choose_raw(e.value) if not state["sync"] else None)
     raw.on_value_change(raw_changed)
     search.on_value_change(lambda _:refresh_catalog())
-    mode.on_value_change(lambda _:configure_mode())
-    source.on_value_change(lambda _:refresh_cp())
     def tab_changed(e):
         state["tab"]=e.value if isinstance(e.value,str) else getattr(e.value,"name","Simulación")
         render_fields()
@@ -530,3 +532,5 @@ def experiments():
     # All explicit validation buttons use the same exception-safe action.
     sync_all()
     ui.timer(.2,lambda:ui.run_javascript("window.leggedDock.init()"),once=True)
+    if from_run:
+        ui.timer(.4,training_dialog,once=True)

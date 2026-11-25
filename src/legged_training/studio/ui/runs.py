@@ -5,6 +5,7 @@ import asyncio
 import difflib
 from datetime import datetime, timezone
 import json
+from urllib.parse import urlencode
 from pathlib import Path
 
 from nicegui import ui
@@ -12,14 +13,14 @@ import plotly.graph_objects as go
 
 from legged_training.studio.jobs import JobService
 from legged_training.run_management import run_name, rename_run, checkpoint_sizes
-from legged_training.studio.monitoring import ScalarReader, LogReader, clean_console, existing_runs, checkpoints, smooth, hardware, export_metrics_csv
+from legged_training.studio.monitoring import ScalarReader, LogReader, clean_console, training_runs, checkpoints, smooth, hardware, export_metrics_csv
 from legged_training.studio.ui.dock import install_dock, dock_panel
 from legged_training.studio.ui.charts import install_chart_layout, chart_card, RUN_COLORS
 from legged_training.studio.ui.layout import shell, notify_error
 
 
 @ui.page("/runs")
-def runs(job: str = ""):
+def runs(job: str = "", run: str = ""):
     shell("/runs", "Ejecuciones", "Monitorización, resultados, checkpoints y comparación.")
     jobs = JobService()
     records = {}
@@ -114,36 +115,89 @@ def runs(job: str = ""):
             checkpoint_info = ui.label("").classes("studio-muted text-caption")
             manage_cp = ui.button("Gestionar checkpoints", icon="delete_outline", on_click=lambda: checkpoint_dialog()).props("outline dense").classes("w-full")
             manage_cp.set_enabled(False)
-            with ui.row().classes("w-full"):
-                episodes = ui.number("Episodios", value=4, min=1, max=10000, format="%.0f").props("outlined dense")
-                iterations = ui.number("Iteraciones adicionales", value=100, min=1, max=1000000, format="%.0f").props("outlined dense")
-                streaming = ui.switch("WebRTC (play)")
-            def action(kind, nominal=False):
+            iterations = ui.number("Iteraciones adicionales", value=100, min=1, max=1000000, format="%.0f").props("outlined dense")
+            def action(kind):
                 try:
-                    run = current["run"]
-                    if not run:
+                    path=current["run"]
+                    if not path:
                         raise ValueError("No hay snapshot asociado")
-                    if not nominal and not checkpoints(run):
+                    available=checkpoints(path)
+                    if not available:
                         raise ValueError("No hay checkpoint PPO disponible")
-                    identity = jobs.start(kind, run_path=run, name=f"{run_name(run)} · {kind}",
-                                          checkpoint=cp.value or "latest", episodes=int(episodes.value or 4),
-                                          iterations=int(iterations.value or 100), nominal_only=nominal,
-                                          teleop=kind=="play", livestream=kind=="play" and bool(streaming.value))
+                    if kind=="resume" and cp.value not in ("latest",available[0]):
+                        raise ValueError("Reanudar requiere el último checkpoint para no sobrescribir el historial. Usa fine-tuning para partir de uno anterior.")
+                    identity=jobs.start(kind,run_path=path,name=f"{run_name(path)} · {kind}",checkpoint=cp.value or "latest",iterations=int(iterations.value or 100))
                     refresh_history()
-                    chooser.value = "job:" + identity
-                except Exception as exc:
-                    notify_error(exc)
+                    chooser.value="job:"+identity
+                except Exception as exc:notify_error(exc)
+
+            def open_sim(operation, source):
+                path=current["run"]
+                if not path:
+                    ui.notify("Selecciona una ejecución",type="warning");return
+                ui.navigate.to("/simulation?"+urlencode({"run":path.name,"checkpoint":cp.value or "latest","operation":operation,"source":source}))
+
             with ui.row().classes("w-full"):
-                ui.button("Evaluar nominal", on_click=lambda: action("evaluate", True)).props("outline")
-                ui.button("Evaluar PPO", on_click=lambda: action("evaluate")).props("outline")
-                ui.button("Play PPO", on_click=lambda: action("play")).props("outline")
-                ui.button("Play nominal", on_click=lambda: action("play", True)).props("outline")
+                ui.button("Simular checkpoint",icon="play_arrow",on_click=lambda:open_sim("play","policy")).props("outline")
+                ui.button("Simular nominal",on_click=lambda:open_sim("play","snapshot")).props("outline")
+                ui.button("Evaluar checkpoint",on_click=lambda:open_sim("evaluate","policy")).props("outline")
+                ui.button("Evaluar nominal",on_click=lambda:open_sim("evaluate","snapshot")).props("outline")
                 with ui.dialog() as resume_confirm, ui.card():
-                    ui.label("¿Reanudar desde el checkpoint seleccionado?")
+                    ui.label("¿Continuar el entrenamiento original desde el último checkpoint?")
                     ui.button("Cancelar", on_click=resume_confirm.close).props("flat")
                     ui.button("Reanudar", on_click=lambda: (resume_confirm.close(), action("resume")))
                 ui.button("Reanudar PPO", on_click=resume_confirm.open).props("outline")
                 ui.button("Exportar ONNX", on_click=lambda: action("export")).props("outline")
+                ui.button("Crear experimento desde run",icon="science",on_click=lambda:import_dialog(False)).props("outline")
+                ui.button("Fine-tuning desde checkpoint",icon="fork_right",on_click=lambda:import_dialog(True)).props("outline")
+                ui.button("Eliminar ejecución",icon="delete_forever",color="negative",on_click=lambda:delete_run_dialog()).props("flat")
+
+    def import_dialog(finetune):
+        path=current["run"]
+        if not path:
+            return
+        selected=cp.value or "latest"
+        if finetune and not checkpoints(path):
+            ui.notify("No hay checkpoint PPO disponible",type="warning");return
+        with ui.dialog() as dialog,ui.card().classes("w-full").style("max-width:520px"):
+            ui.label("Crear experimento desde snapshot").classes("text-h6")
+            ui.label("Copia los parámetros efectivos. No modifica el run ni los recursos compartidos.").classes("studio-muted text-caption")
+            name=ui.input("Nombre del experimento",value="").props("outlined dense").classes("w-full")
+            def create():
+                try:
+                    from legged_training.studio.config_store import ConfigStore
+                    from legged_training.studio.drafts import ExperimentDraft
+                    draft=ExperimentDraft.from_snapshot(ConfigStore(),path)
+                    target=draft.save(str(name.value or "").strip())
+                    dialog.close()
+                    params={"experiment":target}
+                    if finetune:params.update(from_run=path.name,checkpoint=selected)
+                    ui.navigate.to("/experiments?"+urlencode(params))
+                except Exception as exc:notify_error(exc)
+            ui.button("Cancelar",on_click=dialog.close).props("flat")
+            ui.button("Crear y editar",on_click=create)
+        dialog.open()
+
+    def delete_run_dialog():
+        path=current["run"]
+        if not path:return
+        with ui.dialog() as dialog,ui.card().classes("w-full").style("max-width:520px"):
+            ui.label(f"Eliminar definitivamente {run_name(path)}").classes("text-h6")
+            ui.label("Se eliminarán los checkpoints, métricas, snapshots, evaluaciones y exportaciones de este run. Los experimentos y recursos compartidos se conservan.").classes("text-negative")
+            confirm=ui.checkbox("Entiendo que esta operación no se puede deshacer")
+            def remove():
+                try:
+                    jobs.delete_run(path)
+                    dialog.close()
+                    current.update(run=None,result_signature=None)
+                    refresh_history()
+                    ui.notify("Ejecución eliminada",type="positive")
+                except Exception as exc:notify_error(exc)
+            ui.button("Cancelar",on_click=dialog.close).props("flat")
+            button=ui.button("Eliminar definitivamente",color="negative",on_click=remove)
+            button.set_enabled(False)
+            confirm.on_value_change(lambda e:button.set_enabled(bool(e.value)))
+        dialog.open()
 
     def rename_dialog():
         run = current["run"]
@@ -353,11 +407,17 @@ def runs(job: str = ""):
 
     def refresh_history():
         nonlocal saved, records
-        saved = existing_runs()
+        saved = training_runs(jobs)
         records = {}
         for rec in jobs.list_all(limit=500):
             try:
+                if rec["kind"] not in {"train","finetune","resume","export"}:
+                    continue
                 item = jobs.status(rec["id"])
+                # Deleted runs must not reappear as empty jobs.
+                marker=Path(item["folder"])/"run.json"
+                if marker.is_file() and not item.get("run"):
+                    continue
                 records["job:" + rec["id"]] = item
             except (OSError, ValueError):
                 continue
@@ -376,7 +436,10 @@ def runs(job: str = ""):
         needle = str(query.value or "").lower()
         options = {k:v for k,v in options.items() if needle in v.lower() or k == chooser.value}
         previous = chooser.value
-        default = "job:" + job if "job:" + job in options else next(iter(options), None)
+        preferred = "run:" + run
+        if run and preferred not in options:
+            preferred=next((key for key,item in records.items() if item.get("run") and Path(item["run"]).name==run),preferred)
+        default = "job:" + job if "job:" + job in options else preferred if preferred in options else next(iter(options), None)
         if chooser.options != options:
             chooser.set_options(options, value=previous if previous in options else default)
         selected = [name for name in comparisons.value or [] if name in saved]
@@ -406,6 +469,7 @@ def runs(job: str = ""):
             try:
                 meta = json.loads((run / "experiment.json").read_text())
                 ui.label(f"{meta['robot']['name']} · {meta['controller']['mode']} · {meta['scenario']['name']}")
+                ui.label("Experimento de origen: "+str(meta.get("experiment",{}).get("name","Desconocido"))).classes("studio-muted text-caption")
                 with ui.expansion("Configuración efectiva").classes("w-full"):
                     ui.code(json.dumps(meta, indent=2), language="json").classes("w-full")
                 import json as _json
