@@ -23,9 +23,10 @@ def checkpoints(run: Path) -> list[str]:
 
 class ScalarReader:
     """Bounded reservoir per scalar; retain one accumulator per event file."""
-    def __init__(self, run: Path, capacity: int = 5000):
+    def __init__(self, run: Path, capacity: int = 5000, *, include_nonfinite: bool = False):
         self.run = run
         self.capacity = capacity
+        self.include_nonfinite = include_nonfinite
         self.readers = {}
         self.errors = []
 
@@ -44,7 +45,7 @@ class ScalarReader:
                 for tag in reader.Tags().get("scalars", []):
                     by_step = result.setdefault(tag, {})
                     for item in reader.Scalars(tag):
-                        if not math.isfinite(item.value):
+                        if not self.include_nonfinite and not math.isfinite(item.value):
                             continue
                         point = (item.step, item.wall_time, item.value)
                         if item.step not in by_step or by_step[item.step][1] <= item.wall_time:
@@ -52,6 +53,24 @@ class ScalarReader:
             except Exception as exc:
                 self.errors.append(f"{file.name}: {exc}")
         return {tag: sorted(points.values()) for tag, points in result.items()}
+
+
+def export_metrics_csv(runs: dict[str, Path]) -> bytes:
+    """All scalar tags and all stored points, independent of display reservoirs."""
+    import csv
+    import io
+    stream = io.StringIO()
+    writer = csv.writer(stream)
+    writer.writerow(["run", "metric", "iteration", "wall_time", "value"])
+    for name, path in runs.items():
+        reader = ScalarReader(path, capacity=0, include_nonfinite=True)
+        series = reader.read()
+        if reader.errors:
+            raise OSError("Could not read full TensorBoard export: " + " · ".join(reader.errors))
+        for tag, points in sorted(series.items()):
+            for point in points:
+                writer.writerow([name, tag, *point])
+    return stream.getvalue().encode("utf-8")
 
 
 def smooth(values: list[float], weight: float) -> list[float]:

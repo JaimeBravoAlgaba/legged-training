@@ -13,7 +13,8 @@ from nicegui import ui
 import plotly.graph_objects as go
 
 from legged_training.studio.jobs import JobService
-from legged_training.studio.monitoring import ScalarReader, LogReader, clean_console, existing_runs, checkpoints, smooth, hardware
+from legged_training.studio.monitoring import ScalarReader, LogReader, clean_console, existing_runs, checkpoints, smooth, hardware, export_metrics_csv
+from legged_training.studio.ui.dock import install_dock, dock_panel
 from legged_training.studio.ui.layout import shell, notify_error, panel_heading
 
 
@@ -27,142 +28,189 @@ def runs(job: str = ""):
     log_state = {"reader": None, "key": None}
     current = {"run": None, "series": {}, "item": None, "result_signature": None}
     busy = False
+    metric_panels = {}
+    install_dock()
+    with ui.row().classes("w-full items-center gap-2").style("padding:0 12px"):
+        ui.button("Añadir panel de métricas", icon="add_chart", on_click=lambda: add_metrics()).props("outline dense")
+        ui.button("Exportar CSV completo", icon="download", on_click=lambda: export_csv()).props("outline dense")
+        ui.button("Comparar YAML", icon="compare_arrows", on_click=lambda: config_diff()).props("flat dense")
+        ui.button("Restablecer distribución", icon="dashboard_customize", on_click=lambda: ui.run_javascript("window.leggedDock.reset()")).props("flat dense")
+        ui.label("Arrastra las cabeceras para acoplar; − / + ajustan la anchura.").classes("studio-muted text-caption")
 
-    with ui.row().classes("w-full items-start gap-4").style("flex-wrap:wrap"):
-        with ui.card().classes("studio-panel").style("width:310px;max-width:100%"):
-            panel_heading("Historial")
+    with ui.element("div").classes("studio-dock") as grid:
+        with dock_panel("history", "Historial", 3), ui.card().classes("studio-panel w-full"):
             query = ui.input("Buscar").props("outlined dense clearable").classes("w-full")
             chooser = ui.select({}, label="Ejecución").props("outlined dense").classes("w-full")
             comparisons = ui.select([], multiple=True, label="Comparar runs").props("outlined dense use-chips").classes("w-full")
             ui.button("Actualizar historial", icon="refresh", on_click=lambda: refresh_history()).props("flat")
-        with ui.column().classes("flex-1 gap-3").style("min-width:300px"):
-            with ui.card().classes("studio-panel w-full"):
-                title = ui.label("Selecciona una ejecución").classes("text-h6")
-                summary = ui.label("").classes("studio-muted")
-                progress = ui.linear_progress(value=0).classes("w-full")
-                progress.set_visibility(False)
-                machine = ui.label("").classes("studio-muted text-caption")
-                with ui.dialog() as confirmation, ui.card():
-                    ui.label("¿Detener la ejecución y su grupo de procesos?")
-                    def stop():
-                        try:
-                            item = current["item"]
-                            if item:
-                                jobs.stop(item["id"])
-                            confirmation.close()
-                        except Exception as exc:
-                            notify_error(exc)
-                    ui.button("Cancelar", on_click=confirmation.close).props("flat")
-                    ui.button("Detener", color="negative", on_click=stop)
-                stop_button = ui.button("Detener", icon="stop", color="negative", on_click=confirmation.open).props("outline")
-                stop_button.set_visibility(False)
-            with ui.card().classes("studio-panel w-full"):
-                panel_heading("Métricas de entrenamiento")
-                with ui.row().classes("w-full items-center"):
-                    tags = ui.select([], multiple=True, label="Métricas").props("outlined dense use-chips use-input").classes("flex-1")
-                    axis = ui.select({"iteration":"Iteraciones", "time":"Tiempo (min)", "transitions":"Transiciones"}, value="iteration", label="Eje X").props("outlined dense")
-                    logarithmic = ui.switch("Escala log")
-                ui.label("Suavizado exponencial").classes("studio-muted text-caption")
-                smoothing = ui.slider(min=0, max=0.95, step=0.05, value=0.6).props("label")
-                chart_notice = ui.label("Esperando eventos TensorBoard...").classes("studio-muted")
-                chart_box = ui.column().classes("w-full gap-3")
-                figures = {}
-                def export_csv():
-                    stream = io.StringIO()
-                    writer = csv.writer(stream)
-                    writer.writerow(["run", "metric", "iteration", "wall_time", "value"])
-                    for name, series in current["series"].items():
-                        for tag in tags.value or []:
-                            for point in series.get(tag, []):
-                                writer.writerow([name, tag, *point])
-                    ui.download(stream.getvalue().encode(), "metrics.csv")
-                ui.button("Exportar CSV", icon="download", on_click=export_csv).props("flat")
-                def config_diff():
-                    names = list(current["series"])
-                    if len(names) < 2:
-                        ui.notify("Selecciona al menos dos runs", type="warning")
-                        return
-                    first, second = (saved.get(name) for name in names[:2])
-                    if not first or not second:
-                        return
-                    blocks = []
-                    for filename in ("experiment.yaml","robot.yaml","runtime.yaml","scenario.yaml","agent.yaml"):
-                        pa, pb = first / "configs" / filename, second / "configs" / filename
-                        if pa.is_file() and pb.is_file():
-                            blocks.extend(difflib.unified_diff(pa.read_text().splitlines(), pb.read_text().splitlines(),
-                                                            fromfile=first.name+"/"+filename, tofile=second.name+"/"+filename, lineterm=""))
-                    with ui.dialog() as dialog, ui.card().classes("w-full").style("max-width:1000px"):
-                        ui.label("Diferencias de los dos primeros runs seleccionados")
-                        ui.code("\n".join(blocks) or "Sin diferencias", language="diff").classes("w-full").style("max-height:70vh;overflow:auto")
-                        ui.button("Cerrar", on_click=dialog.close)
-                    dialog.open()
-                ui.button("Comparar YAML", icon="compare_arrows", on_click=config_diff).props("flat")
-            with ui.expansion("Resultados, configuración y checkpoints", icon="fact_check").classes("studio-panel w-full"):
-                result_box = ui.column().classes("w-full")
-                cp = ui.select(["latest"], value="latest", label="Checkpoint").props("outlined dense").classes("w-full")
-                with ui.row().classes("w-full"):
-                    episodes = ui.number("Episodios", value=4, min=1, max=10000, format="%.0f").props("outlined dense")
-                    iterations = ui.number("Iteraciones adicionales", value=100, min=1, max=1000000, format="%.0f").props("outlined dense")
-                    streaming = ui.switch("WebRTC (play)")
-                def action(kind, nominal=False):
+        with dock_panel("status", "Estado de la ejecución", 9), ui.card().classes("studio-panel w-full"):
+            title = ui.label("Selecciona una ejecución").classes("text-h6")
+            summary = ui.label("").classes("studio-muted")
+            progress = ui.linear_progress(value=0).classes("w-full")
+            progress.set_visibility(False)
+            machine = ui.label("").classes("studio-muted text-caption")
+            with ui.dialog() as confirmation, ui.card():
+                ui.label("¿Solicitar el cierre de Isaac y su grupo de procesos? Los checkpoints ya guardados se conservan.")
+                def stop():
                     try:
-                        run = current["run"]
-                        if not run:
-                            raise ValueError("No hay snapshot asociado")
-                        if not nominal and not checkpoints(run):
-                            raise ValueError("No hay checkpoint PPO disponible")
-                        identity = jobs.start(kind, run_path=run, name=f"{run.name} · {kind}",
-                                              checkpoint=cp.value or "latest", episodes=int(episodes.value or 4),
-                                              iterations=int(iterations.value or 100), nominal_only=nominal,
-                                              teleop=kind=="play", livestream=kind=="play" and bool(streaming.value))
-                        refresh_history()
-                        chooser.value = "job:" + identity
+                        item = current["item"]
+                        if item:
+                            jobs.stop(item["id"])
+                        confirmation.close()
                     except Exception as exc:
                         notify_error(exc)
-                with ui.row().classes("w-full"):
-                    ui.button("Evaluar nominal", on_click=lambda: action("evaluate", True)).props("outline")
-                    ui.button("Evaluar PPO", on_click=lambda: action("evaluate")).props("outline")
-                    ui.button("Play PPO", on_click=lambda: action("play")).props("outline")
-                    ui.button("Play nominal", on_click=lambda: action("play", True)).props("outline")
-                    with ui.dialog() as resume_confirm, ui.card():
-                        ui.label("¿Reanudar desde el checkpoint seleccionado?")
-                        ui.button("Cancelar", on_click=resume_confirm.close).props("flat")
-                        ui.button("Reanudar", on_click=lambda: (resume_confirm.close(), action("resume")))
-                    ui.button("Reanudar PPO", on_click=resume_confirm.open).props("outline")
-                    ui.button("Exportar ONNX", on_click=lambda: action("export")).props("outline")
-            with ui.expansion("Consola de Isaac Lab", icon="terminal", value=True).classes("studio-panel w-full"):
-                with ui.row().classes("w-full items-center"):
-                    follow = ui.switch("Seguir salida", value=True)
-                    pause = ui.switch("Pausar visor", value=False)
-                    search = ui.input("Buscar en ventana").props("outlined dense clearable")
-                    severity = ui.select(["Todos", "Error", "Warning", "Info"], value="Todos", label="Filtrar").props("outlined dense")
-                    wrap = ui.switch("Ajustar líneas")
-                    def earlier():
-                        reader = log_state["reader"]
-                        if reader:
-                            reader.reset(reader.window * 2)
-                            follow.value = False
-                    ui.button("Cargar anteriores", on_click=earlier).props("flat")
-                    def download():
-                        reader = log_state["reader"]
-                        if reader and reader.path.is_file():
-                            ui.download(str(reader.path))
-                    ui.button("Descargar log", icon="download", on_click=download).props("flat")
-                console = ui.element("div").classes("w-full").style("height:340px;overflow:auto;background:#0d1118;border-radius:6px;padding:10px")
-                with console:
-                    log_text = ui.label("").style("white-space:pre;font:12px monospace;display:block")
-                wrap.on_value_change(lambda _: log_text.style("white-space:pre-wrap;overflow-wrap:anywhere" if wrap.value else "white-space:pre;overflow-wrap:normal"))
-                def bottom():
-                    ui.run_javascript(f'const e=document.getElementById("c{console.id}"); if(e) e.scrollTop=e.scrollHeight;')
-                ui.button("Ir al final", icon="vertical_align_bottom", on_click=lambda: (setattr(follow, "value", True), bottom())).props("flat")
-                def expand_console():
-                    with ui.dialog().props("maximized") as dialog, ui.card().classes("w-full h-full"):
-                        ui.button("Cerrar", on_click=dialog.close)
-                        expanded = ui.label(log_text.text).classes("w-full").style("white-space:pre;font:12px monospace;overflow:auto;height:85vh")
-                        timer = ui.timer(1, lambda: setattr(expanded, "text", log_text.text))
-                        dialog.on("hide", lambda: timer.deactivate())
-                    dialog.open()
-                ui.button("Ampliar consola", icon="open_in_full", on_click=expand_console).props("flat")
+                ui.button("Cancelar", on_click=confirmation.close).props("flat")
+                ui.button("Detener", color="negative", on_click=stop)
+            stop_button = ui.button("Detener", icon="stop", color="negative", on_click=confirmation.open).props("outline")
+            stop_button.set_visibility(False)
+        with dock_panel("console", "Terminal", 5), ui.expansion("Consola de Isaac Lab", icon="terminal", value=True).classes("studio-panel w-full"):
+            with ui.row().classes("w-full items-center"):
+                follow = ui.switch("Seguir salida", value=True)
+                pause = ui.switch("Pausar visor", value=False)
+                search = ui.input("Buscar en ventana").props("outlined dense clearable")
+                severity = ui.select(["Todos", "Error", "Warning", "Info"], value="Todos", label="Filtrar").props("outlined dense")
+                wrap = ui.switch("Ajustar líneas")
+                def earlier():
+                    reader = log_state["reader"]
+                    if reader:
+                        reader.reset(reader.window * 2)
+                        follow.value = False
+                ui.button("Cargar anteriores", on_click=earlier).props("flat")
+                def download():
+                    reader = log_state["reader"]
+                    if reader and reader.path.is_file():
+                        ui.download(str(reader.path))
+                ui.button("Descargar log", icon="download", on_click=download).props("flat")
+            console = ui.element("div").classes("w-full").style("height:440px;min-height:180px;resize:vertical;overflow:auto;background:#0d1118;border-radius:6px;padding:10px")
+            with console:
+                log_text = ui.label("").style("white-space:pre;font:12px monospace;display:block")
+            wrap.on_value_change(lambda _: log_text.style("white-space:pre-wrap;overflow-wrap:anywhere" if wrap.value else "white-space:pre;overflow-wrap:normal"))
+            def bottom():
+                ui.run_javascript(f'const e=document.getElementById("c{console.id}"); if(e) e.scrollTop=e.scrollHeight;')
+            ui.button("Ir al final", icon="vertical_align_bottom", on_click=lambda: (setattr(follow, "value", True), bottom())).props("flat")
+            def expand_console():
+                with ui.dialog().props("maximized") as dialog, ui.card().classes("w-full h-full"):
+                    ui.button("Cerrar", on_click=dialog.close)
+                    expanded = ui.label(log_text.text).classes("w-full").style("white-space:pre;font:12px monospace;overflow:auto;height:85vh")
+                    timer = ui.timer(1, lambda: setattr(expanded, "text", log_text.text))
+                    dialog.on("hide", lambda: timer.deactivate())
+                dialog.open()
+            ui.button("Ampliar consola", icon="open_in_full", on_click=expand_console).props("flat")
+        with dock_panel("results", "Resultados y acciones", 12), ui.expansion("Resultados, configuración y checkpoints", icon="fact_check").classes("studio-panel w-full"):
+            result_box = ui.column().classes("w-full")
+            cp = ui.select(["latest"], value="latest", label="Checkpoint").props("outlined dense").classes("w-full")
+            with ui.row().classes("w-full"):
+                episodes = ui.number("Episodios", value=4, min=1, max=10000, format="%.0f").props("outlined dense")
+                iterations = ui.number("Iteraciones adicionales", value=100, min=1, max=1000000, format="%.0f").props("outlined dense")
+                streaming = ui.switch("WebRTC (play)")
+            def action(kind, nominal=False):
+                try:
+                    run = current["run"]
+                    if not run:
+                        raise ValueError("No hay snapshot asociado")
+                    if not nominal and not checkpoints(run):
+                        raise ValueError("No hay checkpoint PPO disponible")
+                    identity = jobs.start(kind, run_path=run, name=f"{run.name} · {kind}",
+                                          checkpoint=cp.value or "latest", episodes=int(episodes.value or 4),
+                                          iterations=int(iterations.value or 100), nominal_only=nominal,
+                                          teleop=kind=="play", livestream=kind=="play" and bool(streaming.value))
+                    refresh_history()
+                    chooser.value = "job:" + identity
+                except Exception as exc:
+                    notify_error(exc)
+            with ui.row().classes("w-full"):
+                ui.button("Evaluar nominal", on_click=lambda: action("evaluate", True)).props("outline")
+                ui.button("Evaluar PPO", on_click=lambda: action("evaluate")).props("outline")
+                ui.button("Play PPO", on_click=lambda: action("play")).props("outline")
+                ui.button("Play nominal", on_click=lambda: action("play", True)).props("outline")
+                with ui.dialog() as resume_confirm, ui.card():
+                    ui.label("¿Reanudar desde el checkpoint seleccionado?")
+                    ui.button("Cancelar", on_click=resume_confirm.close).props("flat")
+                    ui.button("Reanudar", on_click=lambda: (resume_confirm.close(), action("resume")))
+                ui.button("Reanudar PPO", on_click=resume_confirm.open).props("outline")
+                ui.button("Exportar ONNX", on_click=lambda: action("export")).props("outline")
+
+    def create_metrics(key, *, primary=False):
+        with grid:
+            with dock_panel(key, "Métricas de entrenamiento" if primary else "Métricas adicionales", 7 if primary else 6,
+                            remove=None if primary else lambda: remove_metrics(key)) as panel:
+                with ui.card().classes("studio-panel w-full"):
+                    tags = ui.select([], multiple=True, label="Métricas").props("outlined dense use-chips use-input").classes("w-full")
+                    with ui.row().classes("w-full items-center"):
+                        axis = ui.select({"iteration":"Iteraciones", "time":"Tiempo (min)", "transitions":"Transiciones"},
+                                         value="iteration", label="Eje X").props("outlined dense")
+                        logarithmic = ui.switch("Escala log")
+                    ui.label("Suavizado exponencial").classes("studio-muted text-caption")
+                    smoothing = ui.slider(min=0, max=0.95, step=0.05, value=0.6).props("label")
+                    notice = ui.label("Esperando eventos TensorBoard...").classes("studio-muted")
+                    charts = ui.element("div").classes("studio-chart-grid")
+        metric_panels[key] = dict(panel=panel, tags=tags, axis=axis, logarithmic=logarithmic,
+                                  smoothing=smoothing, notice=notice, chart_box=charts, figures={},
+                                  primary=primary)
+        for widget in (tags, axis, logarithmic, smoothing):
+            widget.on_value_change(lambda _, k=key: draw_panel(metric_panels[k]) if k in metric_panels else None)
+        update_panel(metric_panels[key], current.get("available", []), [])
+        return panel
+
+    def save_extras():
+        extra = [k for k in metric_panels if k != "metrics"]
+        ui.run_javascript("window.leggedDock.extras(" + json.dumps(extra) + ")")
+
+    def add_metrics():
+        if len(metric_panels) >= 9:
+            ui.notify("Máximo de 8 paneles adicionales", type="warning")
+            return
+        index = 1
+        while f"metrics-{index}" in metric_panels:
+            index += 1
+        create_metrics(f"metrics-{index}")
+        save_extras()
+
+    def remove_metrics(key):
+        panel = metric_panels.pop(key, None)
+        if panel:
+            panel["panel"].delete()
+            save_extras()
+
+    async def restore_dock():
+        try:
+            keys = await ui.run_javascript("return window.leggedDock.init()")
+            for key in (keys or [])[:8]:
+                if isinstance(key, str) and key.startswith("metrics-") and key[8:].isdigit() and key not in metric_panels:
+                    create_metrics(key)
+        except Exception:
+            pass
+
+    async def export_csv():
+        try:
+            targets = dict(current.get("targets", {}))
+            if not targets:
+                ui.notify("Selecciona una ejecución", type="warning")
+                return
+            payload = await asyncio.to_thread(export_metrics_csv, targets)
+            ui.download(payload, "metrics_all.csv")
+        except Exception as exc:
+            notify_error(exc)
+
+    def config_diff():
+        names = list(current["series"])
+        if len(names) < 2:
+            ui.notify("Selecciona al menos dos runs", type="warning")
+            return
+        first, second = (saved.get(name) for name in names[:2])
+        if not first or not second:
+            return
+        blocks = []
+        for filename in ("experiment.yaml","robot.yaml","runtime.yaml","scenario.yaml","agent.yaml"):
+            pa, pb = first / "configs" / filename, second / "configs" / filename
+            if pa.is_file() and pb.is_file():
+                blocks.extend(difflib.unified_diff(pa.read_text().splitlines(), pb.read_text().splitlines(),
+                                                fromfile=first.name+"/"+filename, tofile=second.name+"/"+filename, lineterm=""))
+        with ui.dialog() as dialog, ui.card().classes("w-full").style("max-width:1000px"):
+            ui.label("Diferencias de los dos primeros runs seleccionados")
+            ui.code("\n".join(blocks) or "Sin diferencias", language="diff").classes("w-full").style("max-height:70vh;overflow:auto")
+            ui.button("Cerrar", on_click=dialog.close)
+        dialog.open()
 
     def refresh_history():
         nonlocal saved, records
@@ -176,7 +224,7 @@ def runs(job: str = ""):
                 continue
         linked = {item.get("run") for item in records.values()}
         options = {key: f"{item['status'].upper()} · {item['name']} · {item['id'][:6]}"
-                   for key, item in sorted(records.items(), key=lambda pair: pair[1]["status"] not in {"running","starting"})}
+                   for key, item in sorted(records.items(), key=lambda pair: pair[1]["status"] not in {"running","starting","stopping","closing"})}
         options.update({"run:" + name: name for name, run in saved.items() if str(run) not in linked})
         needle = str(query.value or "").lower()
         options = {k:v for k,v in options.items() if needle in v.lower() or k == chooser.value}
@@ -250,7 +298,20 @@ def runs(job: str = ""):
                 readers.pop(path)
         return output, warnings
 
-    def draw():
+    def update_panel(panel, available, warnings):
+        tags = panel["tags"]
+        if list(tags.options) != available:
+            preferred = [tag for tag in ("Train/mean_reward","Train/mean_episode_length","Loss/value_function","Loss/surrogate") if tag in available]
+            retained = [tag for tag in tags.value or [] if tag in available]
+            first_load = not tags.options
+            tags.set_options(available, value=(retained or (preferred or available[:4]) if first_load and panel["primary"] else retained))
+        panel["notice"].text = (" · ".join(warnings) if warnings else
+            (f"{len(available)} métricas disponibles" if available else "Esperando eventos TensorBoard..."))
+        draw_panel(panel)
+
+    def draw_panel(panel):
+        tags, axis, smoothing = panel["tags"], panel["axis"], panel["smoothing"]
+        logarithmic, chart_box, figures = panel["logarithmic"], panel["chart_box"], panel["figures"]
         selected = list(tags.value or [])
         if set(figures) != set(selected):
             chart_box.clear()
@@ -302,7 +363,7 @@ def runs(job: str = ""):
             current["item"] = item
             title.text = item["name"] if item else (run.name if run else "Selecciona una ejecución")
             summary.text = item["status"].upper() if item else ("Histórico" if run else "")
-            stop_button.set_visibility(bool(item and item["status"] in {"running","starting"}))
+            stop_button.set_visibility(bool(item and item["status"] in {"running","starting","closing"}))
             signature = (str(run), tuple((p.name,p.stat().st_mtime_ns) for p in
                          sorted(run.glob("*.json")))) if run else None
             if signature != current["result_signature"]:
@@ -339,13 +400,10 @@ def runs(job: str = ""):
             current["series"] = series
             available = sorted({tag for metrics in series.values() for tag in metrics})
             available = [tag for tag in available if not tag.endswith("/time")]
-            if list(tags.options) != available:
-                preferred = [tag for tag in ("Train/mean_reward","Train/mean_episode_length","Loss/value_function","Loss/surrogate") if tag in available]
-                retained = [tag for tag in tags.value or [] if tag in available]
-                tags.set_options(available, value=retained or preferred or available[:4])
-            chart_notice.text = (" · ".join(warnings) if warnings else
-                                 (f"{len(available)} métricas disponibles" if available else "Esperando eventos TensorBoard..."))
-            draw()
+            current["targets"] = targets
+            current["available"] = available
+            for panel in list(metric_panels.values()):
+                update_panel(panel, available, warnings)
             training = item.get("training", {}) if item else {}
             primary = series.get(run.name, {}) if run else {}
             latest = max((points[-1][0] for tag, points in primary.items() if points and not tag.endswith("/time")), default=None)
@@ -359,21 +417,20 @@ def runs(job: str = ""):
                 reward = primary.get("Train/mean_reward", [])
                 if reward:
                     summary.text += f" · reward {reward[-1][2]:.4f}"
-                if item and done > 0 and item["status"] in {"running", "starting"}:
+                if item and done > 0 and item["status"] in {"running", "starting", "stopping", "closing"}:
                     elapsed = max(0, (datetime.now(timezone.utc)-datetime.fromisoformat(item["created"])).total_seconds())
                     remaining = elapsed * (total-done) / done
                     summary.text += f" · {elapsed/60:.1f} min · ETA {remaining/60:.1f} min"
             machine.text = "Sistema actual · " + " · ".join(f"{key}: {value}" for key,value in (await asyncio.to_thread(hardware)).items())
         except Exception as exc:
-            chart_notice.text = str(exc)
+            for panel in metric_panels.values():
+                panel["notice"].text = str(exc)
         finally:
             busy = False
 
     query.on_value_change(lambda _: refresh_history())
-    tags.on_value_change(lambda _: draw())
-    axis.on_value_change(lambda _: draw())
-    logarithmic.on_value_change(lambda _: draw())
-    smoothing.on_value_change(lambda _: draw())
+    create_metrics("metrics", primary=True)
+    ui.timer(0.2, restore_dock, once=True)
     refresh_history()
     ui.timer(3.0, tick)
     ui.timer(0.1, tick, once=True)

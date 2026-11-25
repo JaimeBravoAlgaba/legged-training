@@ -669,3 +669,26 @@ Start with a nominal smoke/evaluation and a short diagnostic run before
 using 128 environments and 1000 iterations. The physical baseline and
 convergence must be verified in Isaac Lab; offline CI cannot establish
 either. V1 and V2 checkpoints are not interchangeable.
+
+
+### Mixed commands and configurable Runs workspace
+
+Select `soberano_static_residual_v2_mixed` (scenario `flat_ground_mixed`)
+for a fresh controlled experiment. The original uniform-command V2 is unchanged.
+The new scenario samples 40% combined, 20% longitudinal, 15% lateral,
+15% rotation, 10% stand, independently per environment at reset/resampling.
+Only active axes are sampled from their original ranges. No reward, actuator,
+or observation-contract change is required. A resumed old run retains its frozen scenario.
+
+In Runs, drag panel headers to rearrange the responsive docking grid; +/- changes
+the grid span. Add independent metric panels, each with its own selections,
+x-axis, smoothing and log scale. Layout and additional panel count persist in the
+browser. Export CSV complete includes all stored scalar tags and points for the
+selected run and comparisons, without plot smoothing or the 5000-point display cap.
+Duplicate iterations are resolved to the latest wall time as in the monitor.
+
+New Studio jobs supervise Isaac's isolated process group. Stop requests SIGINT,
+then escalates to TERM/KILL if necessary, and only reports cancellation once the
+group exits. Normal shutdown has a watchdog. This preserves existing checkpoints,
+but is not a guarantee of a new checkpoint on stop. Already running legacy
+workers do not acquire the new supervisor; restart them after updating.

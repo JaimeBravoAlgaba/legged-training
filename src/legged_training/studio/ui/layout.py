@@ -28,7 +28,7 @@ def shell(active: str, title: str, subtitle: str = ""):
     .studio-nav .q-btn { width:100%; min-height:40px; border-radius:8px; color:#94a2b8; }
     .q-drawer--mini .studio-nav .q-btn .block { display:none; }
     .studio-nav .nav-active { color:#9fb0ff!important; background:#222c50!important; }
-    .studio-main { padding:26px 30px 50px; width:100%; max-width:1450px; gap:20px; }
+    .studio-main { padding:26px 30px 50px; width:100%; max-width:none; gap:20px; }
     .studio-panel { background:#181f2a!important; border:1px solid #303947!important;
       border-radius:13px!important; box-shadow:none!important; }
     .studio-panel .q-card__section { color:#e9edf5; }

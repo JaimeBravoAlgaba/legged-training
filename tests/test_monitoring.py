@@ -34,6 +34,26 @@ class MonitoringTest(unittest.TestCase):
                 (run / f"model_{n}.pt").touch()
             self.assertEqual(checkpoints(run), ["model_100.pt","model_20.pt","model_9.pt"])
 
+    @unittest.skipUnless(importlib.util.find_spec("tensorboard"), "optional Studio dependency")
+    def test_csv_exports_hidden_tags_and_unbounded_points(self):
+        import csv, io
+        from tensorboard.summary.writer.event_file_writer import EventFileWriter
+        from tensorboard.compat.proto.event_pb2 import Event
+        from tensorboard.compat.proto.summary_pb2 import Summary
+        from legged_training.studio.monitoring import export_metrics_csv
+        with tempfile.TemporaryDirectory() as td:
+            writer = EventFileWriter(td)
+            for i in range(6):
+                writer.add_event(Event(wall_time=i+1, step=i, summary=Summary(value=[
+                    Summary.Value(tag="Train/reward", simple_value=i),
+                    Summary.Value(tag="Train/reward/time", simple_value=i*2),
+                    Summary.Value(tag="Residual/rms", simple_value=i*.1)])))
+            writer.close()
+            self.assertLessEqual(len(ScalarReader(Path(td), capacity=2).read()["Train/reward"]), 2)
+            rows = list(csv.DictReader(io.StringIO(export_metrics_csv({"test": Path(td)}).decode())))
+            self.assertEqual(len(rows), 18)
+            self.assertEqual({row["metric"] for row in rows}, {"Train/reward", "Train/reward/time", "Residual/rms"})
+
     def test_smoothing(self):
         self.assertEqual(smooth([0, 2, 4], 0.5), [0, 1, 2.5])
 
