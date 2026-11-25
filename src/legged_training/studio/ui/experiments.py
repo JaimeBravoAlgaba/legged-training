@@ -60,7 +60,7 @@ def experiments():
         ui.button("Iniciar", icon="play_arrow", on_click=lambda: launch())
         ui.button("Restablecer distribución", icon="dashboard_customize", on_click=lambda: ui.run_javascript("window.leggedDock.reset()")).props("flat dense")
         dirty_label = ui.label("").classes("studio-muted text-caption")
-        run_name_input = ui.input("Nombre de la ejecución").props("outlined dense clearable").classes("w-64")
+        run_name_input = ui.input("Nombre de la ejecución", placeholder="robot_AAAA-MM-DD").props("outlined dense clearable").classes("w-64")
         run_name_input.tooltip("Vacío: robot_fecha. No cambia el nombre del experimento ni sus YAML.")
     with ui.element("div").classes("studio-dock") as workspace:
         ui.element("div").classes("studio-dock-layer")
@@ -139,7 +139,7 @@ def experiments():
                 except Exception:
                     detail="YAML inválido"
                 with ui.column().classes("w-full gap-0"):
-                    ui.button(name,icon="science",on_click=lambda n=name:guard(lambda:load(n))).props("flat dense align=left").classes("exp-file"+(" text-primary" if draft and name==draft.names["experiment"] else ""))
+                    ui.button(name,icon="science",on_click=lambda n=name:guard(lambda:load(n)) if not draft or n!=draft.names["experiment"] else None).props("flat dense align=left").classes("exp-file"+(" text-primary" if draft and name==draft.names["experiment"] else ""))
                     ui.label(detail).classes("studio-muted text-caption").style("padding-left:28px")
         available=store.names("experiments")
         compare.set_options(available,value=compare.value if compare.value in available else None)

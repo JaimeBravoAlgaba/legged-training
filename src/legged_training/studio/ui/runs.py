@@ -125,7 +125,7 @@ def runs(job: str = ""):
                         raise ValueError("No hay snapshot asociado")
                     if not nominal and not checkpoints(run):
                         raise ValueError("No hay checkpoint PPO disponible")
-                    identity = jobs.start(kind, run_path=run, name=f"{run.name} · {kind}",
+                    identity = jobs.start(kind, run_path=run, name=f"{run_name(run)} · {kind}",
                                           checkpoint=cp.value or "latest", episodes=int(episodes.value or 4),
                                           iterations=int(iterations.value or 100), nominal_only=nominal,
                                           teleop=kind=="play", livestream=kind=="play" and bool(streaming.value))
