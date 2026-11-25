@@ -103,6 +103,9 @@ class StaticResidualEnv(DirectRLEnv):
         self._previous_actions = torch.zeros_like(self._actions)
         self._action_change = torch.zeros_like(self._actions)
         self._commands = torch.zeros((self.num_envs, 3), device=self.device)
+        # Shared roll/pitch/height command for native input, observations and reward.
+        self._posture = torch.zeros_like(self._commands)
+        self._posture[:, 2] = cfg.base_height_m - cfg.foot_radius_m
         # Enabled only by interactive play. Training/evaluation retain the
         # original randomized command distribution.
         self._manual_commands_enabled = False
@@ -240,11 +243,7 @@ class StaticResidualEnv(DirectRLEnv):
         )
         threshold = float(self.cfg.experiment["scenario"]["contact_force_threshold_n"])
         contacts = (torch.linalg.vector_norm(forces, dim=-1) > threshold).float()
-        cmd = torch.cat((
-            self._commands,
-            torch.zeros((self.num_envs, 2), device=self.device),
-            torch.full((self.num_envs, 1), float(self.cfg.base_height_m - self.cfg.foot_radius_m), device=self.device),
-        ), dim=1)
+        cmd = torch.cat((self._commands, self._posture), dim=1)
         return q, dq, base_pos, rpy, base_vel, base_ang_vel, feet, contacts, cmd
 
     def _apply_action(self):
@@ -304,10 +303,12 @@ class StaticResidualEnv(DirectRLEnv):
         vel_b = quat_apply_inverse(d.root_quat_w, d.root_lin_vel_w)
         ang_b = quat_apply_inverse(d.root_quat_w, d.root_ang_vel_w)
         w = self.cfg.experiment["rewards"]
+        z = d.root_pos_w[:, 2] - self.scene.env_origins[:, 2]
+        if self.cfg.observation_version == 2:
+            return self._rewards_v2(d, vel_b, ang_b, z, w)
         tracking_xy = torch.exp(-torch.sum(torch.square(self._commands[:, :2] - vel_b[:, :2]), dim=1) / 0.25)
         tracking_yaw = torch.exp(-torch.square(self._commands[:, 2] - ang_b[:, 2]) / 0.25)
         upright = torch.clamp(-d.projected_gravity_b[:, 2], -1.0, 1.0)
-        z = d.root_pos_w[:, 2] - self.scene.env_origins[:, 2]
         height = torch.exp(-torch.square(z - self.cfg.base_height_m) / 0.04)
         score = (float(w["velocity_tracking"]) * tracking_xy
                  + float(w["yaw_tracking"]) * tracking_yaw
@@ -315,8 +316,6 @@ class StaticResidualEnv(DirectRLEnv):
                  + float(w["height_tracking"]) * height
                  + float(w["residual_penalty"]) * torch.sum(self._actions**2, dim=1)
                  + float(w["residual_rate_penalty"]) * torch.sum(self._action_change**2, dim=1))
-        if self.cfg.observation_version == 2:
-            return self._rewards_v2(d, vel_b, ang_b, z, w)
         if getattr(self, "_studio_metrics_enabled", False):
             # RSL-RL aggregates extras["log"] over rollout steps; use fresh GPU
             # scalar tensors and avoid explicit .item() / .cpu() in this path.
@@ -355,11 +354,12 @@ class StaticResidualEnv(DirectRLEnv):
     def _rewards_v2(self, data, vel_b, ang_b, z, w):
         dt = self.step_dt
         sigma = w["sigmas"]
-        target_height = self.cfg.base_height_m - self.cfg.foot_radius_m + self.cfg.ground_z_m
-        # The current motion command has zero roll/pitch (same as _state_tensors).
-        # Keep the gravity target explicit and identical to the command convention.
-        gravity_error = data.projected_gravity_b.clone()
-        gravity_error[:, 2] += 1.0
+        target_height = self._posture[:, 2] + self.cfg.ground_z_m
+        roll, pitch = self._posture[:, 0], self._posture[:, 1]
+        # R = Rz(yaw) Ry(pitch) Rx(roll), g_B = R^T [0,0,-1].
+        gravity_target = torch.stack((pitch.sin(), -roll.sin()*pitch.cos(),
+                                      -roll.cos()*pitch.cos()), dim=1)
+        gravity_error = data.projected_gravity_b - gravity_target
         dv = self._commands[:, :2] - vel_b[:, :2]
         dw = self._commands[:, 2] - ang_b[:, 2]
         dh = target_height - z
@@ -404,6 +404,7 @@ class StaticResidualEnv(DirectRLEnv):
             for key in ("cpp_batch", "gpu_to_cpu", "cpu_to_gpu"):
                 log["Timing/" + key + "_ms"] = float(self.adapter.last_timing.get(key + "_s", 0)) * 1000
             self.extras["log"] = log
+            self._last_step_metrics = log  # pre-reset measurements for evaluation
         return reward
 
     def _get_dones(self):
@@ -416,7 +417,7 @@ class StaticResidualEnv(DirectRLEnv):
         time_out = self.episode_length_buf >= self.max_episode_length - 1
         terminated = too_low | too_tilted | invalid
         self._last_end = torch.stack((too_low, too_tilted, invalid, time_out & ~terminated), dim=1)
-        return terminated, time_out
+        return terminated, (time_out & ~terminated) if self.cfg.observation_version == 2 else time_out
 
     def _reset_idx(self, env_ids: Sequence[int] | None):
         if env_ids is None:

@@ -92,6 +92,7 @@ def execute(args, cfg: dict, src: Path, *, app=None):
     if args.command == "smoke":
         finished = 0
         failures = 0
+        end_counts = [0, 0, 0, 0]
         totals = []
         try:
             env.reset()
@@ -100,11 +101,16 @@ def execute(args, cfg: dict, src: Path, *, app=None):
                 _, reward, terminated, truncated, _ = env.step(actions)
                 if not torch.all(torch.isfinite(reward)):
                     raise RuntimeError(f"Non-finite reward at smoke step {i}")
-                failures += int(env.unwrapped._last_end[:, 2].sum().item())
+                counts = env.unwrapped._last_end.sum(dim=0).tolist()
+                for index, count in enumerate(counts):
+                    end_counts[index] += int(count)
+                failures += int(counts[2])
                 finished += int((terminated | truncated).sum().item())
                 totals.append(float(reward.mean().item()))
             result = {"steps": args.steps, "num_envs": env.unwrapped.num_envs,
                       "episodes_completed": finished, "invalid_controller_steps": failures,
+                      "termination_counts": dict(zip(("low_height", "tilt", "controller_failure", "timeout"), end_counts)),
+                      "episodes_completed_normally": end_counts[3],
                       "mean_reward": sum(totals) / max(len(totals), 1)}
             write_json(run / "smoke.json", result)
             print(json.dumps(result, indent=2))
@@ -113,7 +119,8 @@ def execute(args, cfg: dict, src: Path, *, app=None):
         finally:
             env.close()
         return
-    env.unwrapped._studio_metrics_enabled = args.command in ("train", "resume", "finetune")
+    env.unwrapped._studio_metrics_enabled = args.command in ("train", "resume", "finetune") or (
+        args.command == "evaluate" and observation_version(cfg) == 2)
     wrapped = RslRlVecEnvWrapper(env)
     train_cfg = load_yaml(cfg["_paths"]["agent"])
     train_cfg["seed"] = int(cfg["experiment"]["seed"])
@@ -194,17 +201,25 @@ def execute(args, cfg: dict, src: Path, *, app=None):
                     reward_sum += float(rewards.float().mean().item())
                     steps += 1
                     u = env.unwrapped
-                    d = u.robot.data
-                    lin_b = quat_apply_inverse(d.root_quat_w, d.root_lin_vel_w)
-                    ang_b = quat_apply_inverse(d.root_quat_w, d.root_ang_vel_w)
-                    sums["vx_abs_error"] += float(torch.abs(lin_b[:, 0] - u._commands[:, 0]).mean().item())
-                    sums["vy_abs_error"] += float(torch.abs(lin_b[:, 1] - u._commands[:, 1]).mean().item())
-                    sums["wz_abs_error"] += float(torch.abs(ang_b[:, 2] - u._commands[:, 2]).mean().item())
-                    tilt = torch.acos(torch.clamp(-d.projected_gravity_b[:, 2], -1., 1.))
-                    sums["tilt_rms_rad"] += float(torch.square(tilt).mean().item())
-                    target_height = u.cfg.base_height_m if u.cfg.observation_version == 1 else u.cfg.base_height_m - u.cfg.foot_radius_m + u.cfg.ground_z_m
-                    height_err = torch.abs(d.root_pos_w[:, 2] - u.scene.env_origins[:, 2] - target_height)
-                    sums["height_abs_error_m"] += float(height_err.mean().item())
+                    if u.cfg.observation_version == 2 and hasattr(u, "_last_step_metrics"):
+                        log = u._last_step_metrics
+                        for axis in ("vx", "vy"):
+                            sums[axis + "_abs_error"] += float(log["Locomotion/" + axis + "_abs_error_mps"].item())
+                        sums["wz_abs_error"] += float(log["Locomotion/wz_abs_error_radps"].item())
+                        sums["height_abs_error_m"] += float(log["Locomotion/height_abs_error_m"].item())
+                        sums["tilt_rms_rad"] += float(log["Locomotion/mean_step_tilt_rms_rad"].square().item())
+                    else:
+                        d = u.robot.data
+                        lin_b = quat_apply_inverse(d.root_quat_w, d.root_lin_vel_w)
+                        ang_b = quat_apply_inverse(d.root_quat_w, d.root_ang_vel_w)
+                        sums["vx_abs_error"] += float(torch.abs(lin_b[:, 0] - u._commands[:, 0]).mean().item())
+                        sums["vy_abs_error"] += float(torch.abs(lin_b[:, 1] - u._commands[:, 1]).mean().item())
+                        sums["wz_abs_error"] += float(torch.abs(ang_b[:, 2] - u._commands[:, 2]).mean().item())
+                        tilt = torch.acos(torch.clamp(-d.projected_gravity_b[:, 2], -1., 1.))
+                        sums["tilt_rms_rad"] += float(torch.square(tilt).mean().item())
+                        target_height = u.cfg.base_height_m if u.cfg.observation_version == 1 else u.cfg.base_height_m - u.cfg.foot_radius_m + u.cfg.ground_z_m
+                        height_err = torch.abs(d.root_pos_w[:, 2] - u.scene.env_origins[:, 2] - target_height)
+                        sums["height_abs_error_m"] += float(height_err.mean().item())
                     timing = u.adapter.last_timing
                     for key in ("cpp_batch", "gpu_to_cpu", "cpu_to_gpu"):
                         sums[key + "_ms"] += float(timing.get(key + "_s", 0.)) * 1e3
@@ -219,6 +234,7 @@ def execute(args, cfg: dict, src: Path, *, app=None):
             metrics["tilt_rms_rad"] = math.sqrt(metrics["tilt_rms_rad"])
             result = {"episodes_finished": finished, "terminated": fallen,
                       "termination_counts": dict(zip(("low_height", "tilt", "controller_failure", "timeout"), end_counts)),
+                      "completion_fraction": end_counts[3] / max(finished, 1),
                       "metrics": metrics, "steps": steps, "mean_step_reward": reward_sum / max(steps, 1),
                       "nominal_only": nominal, "checkpoint": None if checkpoint is None else str(checkpoint)}
             if args.command == "evaluate":

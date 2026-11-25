@@ -48,7 +48,7 @@ def export_onnx(run: Path, checkpoint_name: str = "latest") -> Path:
             self.actor = actor
 
         def forward(self, obs):
-            # Direct actor MLP consumes the flattened policy group (one 52-vector).
+            # Direct actor MLP consumes the flattened V1/V2 policy group.
             # This avoids embedding TensorDict operations into the ONNX graph.
             return self.actor.actor(self.actor.actor_obs_normalizer(obs))
 

@@ -51,6 +51,19 @@ class NativeControllerTest(unittest.TestCase):
         self.assertTrue(bool(result_a["valid"][0]), "Static baseline must produce a valid command")
         for key in ("q", "dq", "kp", "kd", "tau"):
             np.testing.assert_allclose(result_a[key], result_b[key], rtol=1e-11, atol=1e-11)
+        for key in ("gait_phase", "nominal_contacts"):
+            self.assertEqual(result_a[key].shape, (1, 4))
+            np.testing.assert_array_equal(result_a[key], result_b[key])
+        self.assertTrue(np.all((result_a["gait_phase"] >= 0) & (result_a["gait_phase"] < 1)))
+        # A constant small residual must not accumulate across scheduler ticks.
+        delta = np.zeros_like(q)
+        delta[0, 0] = .05
+        for tick in range(1, 21):
+            at = (tick / 200., *args[1:])
+            result_a = native.step(*at)
+            result_b = residual.step(*at, residual_q=delta)
+        self.assertTrue(bool(result_b["valid"][0]))
+        np.testing.assert_allclose(result_b["q"] - result_a["q"], delta, atol=1e-6, rtol=0)
 
 
 if __name__ == "__main__":
