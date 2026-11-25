@@ -24,6 +24,7 @@ from isaaclab.utils.math import euler_xyz_from_quat, quat_apply, quat_apply_inve
 
 from legged_training.contracts import ACTION_DIM, OBSERVATION_DIM, canonical_joint_names, reorder_indices
 from legged_training.cpp_adapter import CppBatchAdapter
+from legged_training.commands import mixture_weights, apply_mixture
 from legged_training.foot_frames import foot_frame, foot_rigid_prim_paths
 
 
@@ -103,6 +104,7 @@ class StaticResidualEnv(DirectRLEnv):
         self._previous_actions = torch.zeros_like(self._actions)
         self._action_change = torch.zeros_like(self._actions)
         self._commands = torch.zeros((self.num_envs, 3), device=self.device)
+        self._command_mixture = mixture_weights(cfg.experiment["scenario"])
         # Shared roll/pitch/height command for native input, observations and reward.
         self._posture = torch.zeros_like(self._commands)
         self._posture[:, 2] = cfg.base_height_m - cfg.foot_radius_m
@@ -194,6 +196,9 @@ class StaticResidualEnv(DirectRLEnv):
         for i, axis in enumerate(("vx_range", "vy_range", "wz_range")):
             low, high = map(float, scenario[axis])
             self._commands[env_ids, i] = low + (high - low) * torch.rand(len(env_ids), device=self.device, generator=self._command_generator)
+        if self._command_mixture is not None:
+            draws = torch.rand(len(env_ids), device=self.device, generator=self._command_generator)
+            self._commands[env_ids] = apply_mixture(self._commands[env_ids], draws, self._command_mixture)
 
     def enable_manual_commands(self) -> None:
         """Disable randomized commands for GUI/streamed SE(2) teleoperation."""

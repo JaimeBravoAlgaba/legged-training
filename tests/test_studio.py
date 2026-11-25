@@ -97,6 +97,12 @@ class ExperimentBuilderTest(unittest.TestCase):
         self.assertEqual((self.root / "configs" / "controllers" / "static.yaml").read_text(), original)
         self.assertTrue((path.parent.parent / "selection.json").is_file())
 
+    def test_mixed_scenario_survives_studio_snapshot(self):
+        _, cfg = self.builder.create(experiment="soberano_static_residual_v2_mixed",
+                                    robot="soberano", controller="soberano_static",
+                                    scenario="flat_ground_mixed", agent="ppo_residual_v2")
+        self.assertEqual(cfg["scenario"]["command_mixture"]["stand"], .10)
+
     def test_bad_mode_rejected_and_staging_removed(self):
         with self.assertRaises(Exception):
             self.builder.create(experiment="static_residual_flat",

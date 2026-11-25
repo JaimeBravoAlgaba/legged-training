@@ -11,7 +11,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 TOP_LEVEL = {"experiment", "robot", "controller", "policy", "simulation", "scenario", "observations", "rewards", "termination", "agent"}
-SCENARIOS = {"flat_ground"}
+SCENARIOS = {"flat_ground", "flat_ground_mixed"}
 
 
 class SettingsError(ValueError):
@@ -113,7 +113,7 @@ def load_experiment(name: str, root: Path = ROOT, *,
     if cfg["agent"].get("algorithm") != "ppo":
         raise SettingsError("Only PPO with RSL-RL is implemented")
     if cfg["scenario"].get("name") not in SCENARIOS:
-        raise SettingsError("Only flat_ground scenario is implemented")
+        raise SettingsError("Unsupported flat-ground scenario")
     sim = cfg["simulation"]
     n, physics, policy = int(sim["num_envs"]), float(sim["physics_hz"]), float(cfg["policy"]["frequency_hz"])
     if n < 1 or physics <= 0 or policy <= 0 or abs(physics / policy - round(physics / policy)) > 1e-8:
@@ -128,6 +128,11 @@ def load_experiment(name: str, root: Path = ROOT, *,
     if scenario.get("name") != cfg["scenario"]["name"]:
         raise SettingsError("Scenario YAML name mismatch")
     scenario.update(cfg["scenario"])
+    from .commands import mixture_weights
+    try:
+        mixture_weights(scenario)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise SettingsError(str(exc)) from exc
     cfg["scenario"] = scenario
     robot_file = resolve_config("robots", cfg["robot"].get("config", cfg["robot"]["name"]), root)
     robot = load_yaml(robot_file)

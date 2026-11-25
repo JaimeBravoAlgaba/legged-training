@@ -70,6 +70,11 @@ def run_keyboard_teleop(wrapped, *, policy, nominal_only: bool, app, realtime: b
                     reset_requested[0] = False
                     print("[teleop] Robot reset.", flush=True)
                 env.set_manual_command(keyboard.advance())
+                # Rebuild observations after the keyboard command; the actor and
+                # C++ controller must consume the same command in this tick.
+                if not nominal_only:
+                    updated = wrapped.get_observations()
+                    observations = updated[0] if isinstance(updated, tuple) else updated
                 actions = (torch.zeros((1, 12), device=wrapped.device)
                            if nominal_only else policy(observations))
                 observations, _, dones, _ = wrapped.step(actions)

@@ -1,0 +1,15 @@
+name: flat_ground_mixed
+terrain: plane
+friction: 0.8
+vx_range: [-0.15, 0.15]
+vy_range: [-0.08, 0.08]
+wz_range: [-0.25, 0.25]
+resample_s: 4.0
+contact_force_threshold_n: 1.0
+# Sample one mode per robot at reset and each resampling event.
+command_mixture:
+  combined: 0.40
+  longitudinal: 0.20
+  lateral: 0.15
+  rotation: 0.15
+  stand: 0.10
