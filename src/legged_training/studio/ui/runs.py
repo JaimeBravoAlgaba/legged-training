@@ -13,6 +13,7 @@ import plotly.graph_objects as go
 from legged_training.studio.jobs import JobService
 from legged_training.studio.monitoring import ScalarReader, LogReader, clean_console, existing_runs, checkpoints, smooth, hardware, export_metrics_csv
 from legged_training.studio.ui.dock import install_dock, dock_panel
+from legged_training.studio.ui.charts import install_chart_layout, chart_card, RUN_COLORS
 from legged_training.studio.ui.layout import shell, notify_error
 
 
@@ -28,6 +29,7 @@ def runs(job: str = ""):
     busy = False
     metric_panels = {}
     install_dock()
+    install_chart_layout()
     ui.add_head_html("<style>.studio-main{padding:8px 0 0!important;gap:2px!important}.studio-main .studio-page-title{font-size:18px}.nicegui-content:has(.studio-dock){padding:8px!important;gap:8px!important}</style>")
     with ui.row().classes("w-full items-center gap-2"):
         ui.button("Añadir panel de métricas", icon="add_chart", on_click=lambda: add_metrics()).props("outline dense")
@@ -143,9 +145,10 @@ def runs(job: str = ""):
                     ui.label("Suavizado exponencial").classes("studio-muted text-caption")
                     smoothing = ui.slider(min=0, max=0.95, step=0.05, value=0.6).props("label")
                     notice = ui.label("Esperando eventos TensorBoard...").classes("studio-muted")
+                    legend = ui.row().classes("studio-chart-key")
                     charts = ui.element("div").classes("studio-chart-grid")
         metric_panels[key] = dict(panel=panel, tags=tags, axis=axis, logarithmic=logarithmic,
-                                  smoothing=smoothing, notice=notice, chart_box=charts, figures={},
+                                  smoothing=smoothing, notice=notice, chart_box=charts, figures={}, cards={}, legend=legend,
                                   primary=primary, desired=None, updating=False)
         for widget in (tags, axis, logarithmic, smoothing):
             widget.on_value_change(lambda _, k=key, is_tags=widget is tags: panel_changed(k, is_tags))
@@ -355,16 +358,33 @@ def runs(job: str = ""):
                            for points in (series.get(tag, []),)))
         if panel.get("signature") == signature:
             return
-        if list(figures) != selected:
-            chart_box.clear()
-            figures.clear()
-            with chart_box:
-                for tag in selected:
-                    fig = go.Figure()
-                    figures[tag] = ui.plotly(fig).classes("w-full").style("height:100%;min-height:210px")
+        cards = panel["cards"]
+        # Keep existing Plotly elements (and their zoom) when adding/removing a metric.
+        for tag in list(figures):
+            if tag not in selected:
+                cards.pop(tag).delete()
+                figures.pop(tag)
+        with chart_box:
+            for tag in selected:
+                if tag not in figures:
+                    cards[tag], figures[tag] = chart_card(tag, go.Figure())
+        run_names = list(current["series"])
+        legend_signature = (tuple(run_names), bool(smoothing.value))
+        if panel.get("legend_signature") != legend_signature:
+            panel["legend"].clear()
+            with panel["legend"]:
+                if len(run_names) > 1:
+                    for index, name in enumerate(run_names):
+                        with ui.row().classes("studio-chart-key-item items-center no-wrap"):
+                            ui.element("span").classes("studio-chart-key-dot").style(f"background:{RUN_COLORS[index % len(RUN_COLORS)]}")
+                            ui.label(f"R{index+1}: {name[:24]}{'…' if len(name)>24 else ''}").classes("text-caption")
+                            ui.tooltip(name)
+                if run_names and smoothing.value:
+                    ui.label("Trazo tenue: original · sólido: suavizado").classes("studio-muted text-caption")
+            panel["legend_signature"] = legend_signature
         for tag in selected:
             fig = go.Figure()
-            for name, series in current["series"].items():
+            for index, (name, series) in enumerate(current["series"].items()):
                 points = series.get(tag, [])
                 if not points:
                     continue
@@ -384,13 +404,25 @@ def runs(job: str = ""):
                 else:
                     x = [p[0] if axis.value=="iteration" else (p[1]-origin)/60 for p in points]
                 y = [p[2] for p in points]
-                trace = fig.add_scatter(x=x, y=y, mode="lines", name=name, opacity=0.35 if smoothing.value else 1)
+                color = RUN_COLORS[index % len(RUN_COLORS)]
+                label = f"R{index+1}" if len(run_names) > 1 else "Original"
+                hover = "%{meta}<br>x: %{x}<br>Valor: %{y:.5g}<extra>%{fullData.name}</extra>"
+                fig.add_scatter(x=x, y=y, mode="lines", name=label, meta=name,
+                                opacity=0.28 if smoothing.value else 1,
+                                line=dict(color=color, width=1.2 if smoothing.value else 1.8),
+                                hovertemplate=hover)
                 if smoothing.value:
-                    fig.add_scatter(x=x, y=smooth(y, float(smoothing.value)), mode="lines", name=name+" · smooth")
-            fig.update_layout(template="plotly_dark", title=tag, autosize=True, uirevision=tag+axis.value,
+                    fig.add_scatter(x=x, y=smooth(y, float(smoothing.value)), mode="lines",
+                                    name=(f"R{index+1} · suavizado" if len(run_names)>1 else "Suavizado"),
+                                    meta=name, line=dict(color=color,width=2), hovertemplate=hover)
+            fig.update_layout(template="plotly_dark", autosize=True, showlegend=False,
+                              uirevision=tag+axis.value, font=dict(size=11),
                               paper_bgcolor="#181f2a", plot_bgcolor="#181f2a",
-                              margin=dict(l=45,r=20,t=45,b=40), xaxis_title=axis.value,
-                              yaxis_type="log" if logarithmic.value else "linear")
+                              margin=dict(l=44,r=9,t=10,b=30),
+                              xaxis=dict(automargin=True, nticks=6, title=None),
+                              yaxis=dict(automargin=True, nticks=5,
+                                         type="log" if logarithmic.value else "linear"),
+                              hoverlabel=dict(font_size=11))
             figures[tag].update_figure(fig)
         panel["signature"] = signature
 

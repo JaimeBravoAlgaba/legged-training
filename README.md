@@ -694,3 +694,11 @@ then escalates to TERM/KILL if necessary, and only reports cancellation once the
 group exits. Normal shutdown has a watchdog. This preserves existing checkpoints,
 but is not a guarantee of a new checkpoint on stop. Already running legacy
 workers do not acquire the new supervisor; restart them after updating.
+
+
+Each metric chart has its own compact draggable header. Drag onto another
+chart inside the same panel to change their order, or use the width icon to
+span the full row. The chart layout adapts to the panel width and persists
+locally. Run legends are shared per panel (only for comparisons), and the
+complete run name is available in hover information rather than consuming
+plot area.

@@ -143,6 +143,7 @@ def install_dock():
    const map=new Map(panels().map(e=>[e.dataset.dockKey,e]));
    layout(tree,{x:0,y:0,w:el.clientWidth,h:el.clientHeight},'',map);
    renderSplitters();
+   window.leggedCharts?.apply();
  }
  function schedule(){if(!raf)raf=requestAnimationFrame(()=>{raf=0;apply()})}
  function init(){
@@ -157,7 +158,7 @@ def install_dock():
  }
  function extras(list){state.extras=list;reconcile();save();schedule()}
  function settings(id,value){state.settings=state.settings||{};state.settings[id]=value;save()}
- function forget(id){tree=remove(tree,id);state.extras=(state.extras||[]).filter(k=>k!==id);if(state.settings)delete state.settings[id];save();schedule()}
+ function forget(id){tree=remove(tree,id);state.extras=(state.extras||[]).filter(k=>k!==id);if(state.settings)delete state.settings[id];window.leggedCharts?.forget(id);save();schedule()}
  function reset(){tree=defaultTree();reconcile();save();schedule()}
  function setRatio(path,ratio){
    const t=at(path),r=splitterRects.get(path);if(!t||!r)return;
