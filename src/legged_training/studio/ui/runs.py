@@ -2,10 +2,8 @@
 from __future__ import annotations
 
 import asyncio
-import csv
 import difflib
 from datetime import datetime, timezone
-import io
 import json
 from pathlib import Path
 
@@ -15,7 +13,7 @@ import plotly.graph_objects as go
 from legged_training.studio.jobs import JobService
 from legged_training.studio.monitoring import ScalarReader, LogReader, clean_console, existing_runs, checkpoints, smooth, hardware, export_metrics_csv
 from legged_training.studio.ui.dock import install_dock, dock_panel
-from legged_training.studio.ui.layout import shell, notify_error, panel_heading
+from legged_training.studio.ui.layout import shell, notify_error
 
 
 @ui.page("/runs")
@@ -146,11 +144,22 @@ def runs(job: str = ""):
                     charts = ui.element("div").classes("studio-chart-grid")
         metric_panels[key] = dict(panel=panel, tags=tags, axis=axis, logarithmic=logarithmic,
                                   smoothing=smoothing, notice=notice, chart_box=charts, figures={},
-                                  primary=primary)
+                                  primary=primary, desired=None, updating=False)
         for widget in (tags, axis, logarithmic, smoothing):
-            widget.on_value_change(lambda _, k=key: draw_panel(metric_panels[k]) if k in metric_panels else None)
+            widget.on_value_change(lambda _, k=key, is_tags=widget is tags: panel_changed(k, is_tags))
         update_panel(metric_panels[key], current.get("available", []), [])
         return panel
+
+    def panel_changed(key, is_tags):
+        panel = metric_panels.get(key)
+        if not panel or panel["updating"]:
+            return
+        if is_tags:
+            panel["desired"] = list(panel["tags"].value or [])
+        draw_panel(panel)
+        data = {"tags": panel["desired"], "axis": panel["axis"].value,
+                "log": panel["logarithmic"].value, "smoothing": panel["smoothing"].value}
+        ui.run_javascript("window.leggedDock.settings(" + json.dumps(key) + "," + json.dumps(data) + ")")
 
     def save_extras():
         extra = [k for k in metric_panels if k != "metrics"]
@@ -170,20 +179,38 @@ def runs(job: str = ""):
         panel = metric_panels.pop(key, None)
         if panel:
             panel["panel"].delete()
+            ui.run_javascript("window.leggedDock.forget(" + json.dumps(key) + ")")
             save_extras()
 
     async def restore_dock():
         try:
-            keys = await ui.run_javascript("return window.leggedDock.init()")
-            for key in (keys or [])[:8]:
+            data = await ui.run_javascript("return window.leggedDock.init()")
+            for key in (data or {}).get("extras", [])[:8]:
                 if isinstance(key, str) and key.startswith("metrics-") and key[8:].isdigit() and key not in metric_panels:
                     create_metrics(key)
+            for key, config in (data or {}).get("settings", {}).items():
+                if key not in metric_panels or not isinstance(config, dict):
+                    continue
+                panel = metric_panels[key]
+                panel["updating"] = True
+                try:
+                    if isinstance(config.get("tags"), list):
+                        panel["desired"] = [tag for tag in config["tags"] if isinstance(tag, str)]
+                    if config.get("axis") in ("iteration", "time", "transitions"):
+                        panel["axis"].value = config["axis"]
+                    panel["logarithmic"].value = bool(config.get("log", False))
+                    panel["smoothing"].value = max(0., min(.95, float(config.get("smoothing", .6))))
+                finally:
+                    panel["updating"] = False
+                update_panel(panel, current.get("available", []), [])
         except Exception:
             pass
 
     async def export_csv():
         try:
-            targets = dict(current.get("targets", {}))
+            selected_run = run_for(records.get(chooser.value))
+            targets = {selected_run.name: selected_run} if selected_run else {}
+            targets.update({name: saved[name] for name in comparisons.value or [] if name in saved})
             if not targets:
                 ui.notify("Selecciona una ejecución", type="warning")
                 return
@@ -300,11 +327,18 @@ def runs(job: str = ""):
 
     def update_panel(panel, available, warnings):
         tags = panel["tags"]
-        if list(tags.options) != available:
+        desired = panel["desired"]
+        if desired is None and available:
             preferred = [tag for tag in ("Train/mean_reward","Train/mean_episode_length","Loss/value_function","Loss/surrogate") if tag in available]
-            retained = [tag for tag in tags.value or [] if tag in available]
-            first_load = not tags.options
-            tags.set_options(available, value=(retained or (preferred or available[:4]) if first_load and panel["primary"] else retained))
+            desired = (preferred or available[:4]) if panel["primary"] else []
+            panel["desired"] = desired
+        selected = [tag for tag in desired or [] if tag in available]
+        if list(tags.options) != available or list(tags.value or []) != selected:
+            panel["updating"] = True
+            try:
+                tags.set_options(available, value=selected)
+            finally:
+                panel["updating"] = False
         panel["notice"].text = (" · ".join(warnings) if warnings else
             (f"{len(available)} métricas disponibles" if available else "Esperando eventos TensorBoard..."))
         draw_panel(panel)
@@ -313,7 +347,13 @@ def runs(job: str = ""):
         tags, axis, smoothing = panel["tags"], panel["axis"], panel["smoothing"]
         logarithmic, chart_box, figures = panel["logarithmic"], panel["chart_box"], panel["figures"]
         selected = list(tags.value or [])
-        if set(figures) != set(selected):
+        signature = (tuple(selected), axis.value, smoothing.value, logarithmic.value,
+                     tuple((name, tag, len(points), points[-1] if points else None)
+                           for name, series in current["series"].items() for tag in selected
+                           for points in (series.get(tag, []),)))
+        if panel.get("signature") == signature:
+            return
+        if list(figures) != selected:
             chart_box.clear()
             figures.clear()
             with chart_box:
@@ -350,6 +390,7 @@ def runs(job: str = ""):
                               margin=dict(l=45,r=20,t=45,b=40), xaxis_title=axis.value,
                               yaxis_type="log" if logarithmic.value else "linear")
             figures[tag].update_figure(fig)
+        panel["signature"] = signature
 
     async def tick():
         nonlocal busy

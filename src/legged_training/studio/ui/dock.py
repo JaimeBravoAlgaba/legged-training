@@ -52,10 +52,12 @@ def install_dock():
      observer.observe(root(),{childList:true});
    }
    apply();
-   return Array.isArray(state.extras) ? state.extras : [];
+   return {extras:Array.isArray(state.extras)?state.extras:[], settings:state.settings||{}};
  }
  function extras(ids) { state.extras=ids; persist(); apply(); }
- function reset() { const keep=state.extras||[]; state={extras:keep}; persist(); apply(); }
+ function settings(id,value) { state.settings=state.settings||{}; state.settings[id]=value; persist(); }
+ function forget(id) { if(state.settings) delete state.settings[id]; if(state.spans) delete state.spans[id]; if(Array.isArray(state.order)) state.order=state.order.filter(k=>k!==id); persist(); }
+ function reset() { state={extras:state.extras||[],settings:state.settings||{}}; persist(); apply(); }
  document.addEventListener('dragstart',e=>{
    const handle=e.target.closest?.('.studio-dock-handle');
    if(!handle) return;
@@ -93,7 +95,7 @@ def install_dock():
    state.spans[key(panel)]=Math.max(3,Math.min(12,old+Number(button.dataset.dockStep)));
    persist(); apply();
  });
- window.leggedDock={init,apply,extras,reset};
+ window.leggedDock={init,apply,extras,settings,forget,reset};
 })();
 </script>
 """)
