@@ -75,7 +75,7 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
             with ui.element("div").classes("exp-fields"):
                 for key in SELECTORS:
                     with ui.column().classes("gap-1 w-full"):
-                        components[key] = ui.select(store.names(GROUPS[key]),label=LABELS[key]).props("outlined dense use-input").classes("w-full")
+                        components[key] = ui.select(store.shared_names(GROUPS[key]),label=LABELS[key]).props("outlined dense use-input").classes("w-full")
                         ui.button("Ver YAML",icon="code",on_click=lambda k=key: choose_raw(k)).props("flat dense size=sm")
         with dock_panel("parameters","Parámetros del experimento"), ui.card().classes("studio-panel w-full"):
             tabs = ui.tabs().props("dense outside-arrows mobile-arrows").classes("w-full")
@@ -204,7 +204,10 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
         state["sync"]=True
         try:
             for key,widget in components.items():
-                widget.set_options(store.names(GROUPS[key]),value=draft.names[key] if draft else None)
+                options=store.shared_names(GROUPS[key])
+                selected=draft.names[key] if draft else None
+                if selected and selected not in options:options.append(selected)
+                widget.set_options(options,value=selected)
         finally:state["sync"]=False
         refresh_catalog();refresh_raw();render_fields();update_summary()
 
@@ -533,4 +536,4 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
     sync_all()
     ui.timer(.2,lambda:ui.run_javascript("window.leggedDock.init()"),once=True)
     if from_run:
-        ui.timer(.4,training_dialog,once=True)
+        ui.label("Origen de fine-tuning preseleccionado. Ajusta los parámetros y pulsa Entrenar.").classes("studio-muted text-caption")

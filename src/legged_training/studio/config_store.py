@@ -71,6 +71,18 @@ class ConfigStore:
         return sorted(p.stem for p in directory.glob("*.yaml")
                       if p.is_file() and not p.is_symlink() and SAFE_NAME.fullmatch(p.stem))
 
+    def private_names(self, group: str) -> set[str]:
+        """Recognize experiment-owned component aliases without altering YAML schema."""
+        suffix={"robots":"robot","controllers":"runtime","scenarios":"scenario","agents":"agent"}.get(group)
+        if not suffix:
+            return set()
+        available=set(self.names(group))
+        return {f"{name}_{suffix}" for name in self.names("experiments")
+                if f"{name}_{suffix}" in available}
+
+    def shared_names(self, group: str) -> list[str]:
+        return [name for name in self.names(group) if name not in self.private_names(group)]
+
     def path(self, group: str, name: str, *, must_exist: bool = True) -> Path:
         if not SAFE_NAME.fullmatch(str(name)):
             raise ConfigError("Configuration name must contain only letters, digits, '-' or '_'.")

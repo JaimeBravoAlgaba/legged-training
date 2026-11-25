@@ -128,7 +128,8 @@ def runs(job: str = "", run: str = ""):
                         raise ValueError("Reanudar requiere el último checkpoint para no sobrescribir el historial. Usa fine-tuning para partir de uno anterior.")
                     identity=jobs.start(kind,run_path=path,name=f"{run_name(path)} · {kind}",checkpoint=cp.value or "latest",iterations=int(iterations.value or 100))
                     refresh_history()
-                    chooser.value="job:"+identity
+                    key=next((k for k,v in records.items() if v["id"]==identity), "run:"+path.name)
+                    if key in chooser.options:chooser.value=key
                 except Exception as exc:notify_error(exc)
 
             def open_sim(operation, source):
@@ -168,7 +169,9 @@ def runs(job: str = "", run: str = ""):
                     from legged_training.studio.config_store import ConfigStore
                     from legged_training.studio.drafts import ExperimentDraft
                     draft=ExperimentDraft.from_snapshot(ConfigStore(),path)
-                    target=draft.save(str(name.value or "").strip())
+                    target_name=str(name.value or "").strip()
+                    if not target_name:raise ValueError("Introduce el nombre del nuevo experimento")
+                    target=draft.save(target_name)
                     dialog.close()
                     params={"experiment":target}
                     if finetune:params.update(from_run=path.name,checkpoint=selected)
@@ -408,43 +411,59 @@ def runs(job: str = "", run: str = ""):
     def refresh_history():
         nonlocal saved, records
         saved = training_runs(jobs)
+        old_item=records.get(chooser.value)
         records = {}
+        job_keys={}
+        active={"running","starting","stopping","closing"}
         for rec in jobs.list_all(limit=500):
             try:
                 if rec["kind"] not in {"train","finetune","resume","export"}:
                     continue
-                item = jobs.status(rec["id"])
-                # Deleted runs must not reappear as empty jobs.
+                item=jobs.status(rec["id"])
                 marker=Path(item["folder"])/"run.json"
                 if marker.is_file() and not item.get("run"):
                     continue
-                records["job:" + rec["id"]] = item
-            except (OSError, ValueError):
+                path=Path(item["run"]) if item.get("run") else None
+                if path is None:
+                    argv=json.loads(item["argv"])
+                    if "--run" in argv:
+                        path=Path(argv[argv.index("--run")+1]).resolve()
+                        if path.name not in saved or saved[path.name]!=path:
+                            continue
+                        item["run"]=str(path)
+                key="run:"+path.name if path and path.name in saved else "job:"+item["id"]
+                job_keys[item["id"]]=key
+                previous=records.get(key)
+                # A live operation takes priority; otherwise show latest
+                # training state rather than replacing it with an export result.
+                if previous is None or (previous["status"] not in active and
+                    (item["status"] in active or (previous["kind"]=="export" and item["kind"]!="export"))):
+                    records[key]=item
+            except (OSError, ValueError, KeyError, IndexError):
                 continue
-        linked = {item.get("run") for item in records.values()}
-        def label(item):
-            run = item.get("run")
-            display = run_name(Path(run)) if run else item["name"]
-            return f"{display} · {item['kind']} · {item['id'][:6]}"
-        options = {key: label(item)
-                   for key, item in sorted(records.items(), key=lambda pair: pair[1]["status"] not in {"running","starting","stopping","closing"})}
-        aliases = {name: run_name(run) for name, run in saved.items()}
-        # Identical display names are permitted. Disambiguate in selectors only.
-        labels = {name: alias if list(aliases.values()).count(alias)==1 else f"{alias} · {name}"
-                  for name,alias in aliases.items()}
-        options.update({"run:" + name: labels[name] for name, run in saved.items() if str(run) not in linked})
-        needle = str(query.value or "").lower()
-        options = {k:v for k,v in options.items() if needle in v.lower() or k == chooser.value}
-        previous = chooser.value
-        preferred = "run:" + run
-        if run and preferred not in options:
-            preferred=next((key for key,item in records.items() if item.get("run") and Path(item["run"]).name==run),preferred)
-        default = "job:" + job if "job:" + job in options else preferred if preferred in options else next(iter(options), None)
-        if chooser.options != options:
-            chooser.set_options(options, value=previous if previous in options else default)
-        selected = [name for name in comparisons.value or [] if name in saved]
-        if comparisons.options != labels:
-            comparisons.set_options(labels, value=selected)
+        aliases={name:run_name(path) for name,path in saved.items()}
+        labels={name:alias if list(aliases.values()).count(alias)==1 else f"{alias} · {name}"
+                for name,alias in aliases.items()}
+        options={}
+        for key,item in sorted(records.items(), key=lambda pair:pair[1]["status"] not in active):
+            if key.startswith("run:") and key[4:] in labels:
+                options[key]=labels[key[4:]]
+            else:
+                options[key]=f"{item['name']} · {item['kind']} · {item['id'][:6]}"
+        options.update({f"run:{name}":labels[name] for name in saved if f"run:{name}" not in options})
+        needle=str(query.value or "").lower()
+        previous=chooser.value
+        if old_item and previous not in options:
+            previous=job_keys.get(old_item["id"],previous)
+        options={k:v for k,v in options.items() if needle in v.lower() or k==previous}
+        preferred=job_keys.get(job) or ("run:"+run if run else None)
+        default=preferred if preferred in options else next(iter(options),None)
+        value=previous if previous in options else default
+        if chooser.options!=options or chooser.value!=value:
+            chooser.set_options(options,value=value)
+        selected=[name for name in comparisons.value or [] if name in saved]
+        if comparisons.options!=labels:
+            comparisons.set_options(labels,value=selected)
 
     def run_for(item):
         if item and item.get("run"):
@@ -474,7 +493,7 @@ def runs(job: str = "", run: str = ""):
                     ui.code(json.dumps(meta, indent=2), language="json").classes("w-full")
                 import json as _json
                 evaluations = {}
-                for name in ("smoke.json", "evaluation_nominal.json", "evaluation_policy.json"):
+                for name in ("evaluation_nominal.json", "evaluation_policy.json"):
                     path = run / name
                     if path.is_file():
                         with ui.expansion(name).classes("w-full"):

@@ -58,7 +58,7 @@ def simulation(run: str = "", checkpoint: str = "latest", operation: str = "play
             controller.set_options([], value=None)
             return
         logical = store.validate(store.read("robots", robot.value)).get("name")
-        options = store.names("controllers")
+        options = store.shared_names("controllers")
         defaults = [n for n in options if n.startswith(str(logical)+"_") or (logical=="illustrative" and n in {"static","kinematic"})]
         choice = controller.value if controller.value in defaults else next((n for n in defaults if n.endswith("static")), defaults[0] if defaults else None)
         controller.set_options(options, value=choice)
@@ -70,9 +70,11 @@ def simulation(run: str = "", checkpoint: str = "latest", operation: str = "play
         try:
             sync = True
             draft = ExperimentDraft(store, template.value)
-            robot.set_options(store.names("robots"), value=draft.names["robot"])
-            controller.set_options(store.names("controllers"), value=draft.names["runtime"])
-            scenario.set_options(store.names("scenarios"), value=draft.names["scenario"])
+            for key,widget,group in (("robot",robot,"robots"),("runtime",controller,"controllers"),("scenario",scenario,"scenarios")):
+                options=store.shared_names(group)
+                selected=draft.names[key]
+                if selected not in options:options.append(selected)
+                widget.set_options(options,value=selected)
         except Exception as exc:
             validation.text = str(exc)
         finally:
@@ -133,7 +135,8 @@ def simulation(run: str = "", checkpoint: str = "latest", operation: str = "play
                 if not nominal and not checkpoints(path):
                     raise ConfigError("No hay checkpoints PPO en esta ejecución")
                 identity = jobs.start(kind, run_path=path, checkpoint=cp.value if not nominal else "latest", name=run_name(path)+" · "+kind, **common)
-            ui.navigate.to(f"/simulation?job={identity}")
+            from urllib.parse import urlencode
+            ui.navigate.to("/simulation?"+urlencode({"job":identity,"source":origin.value,"operation":kind,"run":run_select.value or "","checkpoint":cp.value or "latest"}))
         except Exception as exc:
             validation.text=str(exc)
             notify_error(exc)

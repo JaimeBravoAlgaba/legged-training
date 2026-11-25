@@ -51,7 +51,7 @@ def configuration_editor(group: str):
 
     @ui.refreshable
     def content():
-        names = store.names(group)
+        names = store.shared_names(group)
         name = state["name"] if state["name"] in names else (names[0] if names else None)
         state["name"] = name
         with ui.row().classes("w-full items-start gap-4").style("flex-wrap:wrap"):

@@ -174,7 +174,8 @@ class ExperimentDraft:
         # Local edits never overwrite a library resource by default. Reuse
         # the same private component on subsequent saves, not numbered versions.
         for key in SELECTORS:
-            if self.texts[key] == self.original[key]:
+            owned=self.names[key] in self.store.private_names(GROUPS[key])
+            if self.texts[key] == self.original[key] and not (new_name and owned):
                 continue
             if new_name:
                 names[key] = f"{new_name}_{key}"
