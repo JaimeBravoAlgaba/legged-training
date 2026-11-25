@@ -717,3 +717,15 @@ all previous actions. Scale q=0.05 rad, dq=0.50 rad/s, native limits 0.1 rad and
 physical change in velocity offset divided by policy dt (rad/s²). No torque residual.
 Old 12-action snapshots retain their original contracts for playback/export/resume;
 no cross-contract fine-tuning. Rebuild the native Python binding after updating.
+
+### Run names and checkpoint maintenance
+
+New runs display `robot_YYYY-MM-DD` (UTC) by default. Set a custom name in
+Experiments or rename a saved run via the pencil in the fixed Runs header.
+Display names are stored in `studio_name.json`; paths, snapshots and CSV run IDs
+remain stable. New directories use the robot and a unique UTC timestamp.
+Use **Gestionar checkpoints** to select specific weights or all older weights
+while keeping the newest. Confirm permanent deletion after inspecting the
+estimated reclaimed size. Metrics, evaluations, configs and ONNX exports are
+untouched. Stop Studio jobs before deleting; updated CLI runs also hold an
+exclusive lock during training, play, evaluation and export.

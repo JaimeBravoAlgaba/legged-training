@@ -45,7 +45,7 @@ def runs(job: str = ""):
         title = ui.label("Selecciona una ejecución").classes("text-weight-medium text-body2").style(
             "max-width:min(45vw,520px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap")
         rename_button = ui.button(icon="edit", on_click=lambda: rename_dialog()).props("flat dense round size=sm")
-        rename_button.tooltip("Renombrar ejecución")
+        rename_button.classes("studio-run-rename").tooltip("Renombrar ejecución")
         rename_button.set_visibility(False)
         status_badge = ui.badge("Sin selección", color="grey-8").props("rounded").classes("text-caption")
         summary = ui.label("").classes("studio-muted text-caption")

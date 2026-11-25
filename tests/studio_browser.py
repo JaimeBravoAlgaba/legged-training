@@ -17,6 +17,8 @@ run.mkdir(parents=True, exist_ok=True)
     "scenario": {"name": "flat_ground_mixed"},
     "simulation": {"num_envs": 1},
 }))
+(run / "model_50.pt").write_bytes(b"old checkpoint")
+(run / "model_100.pt").write_bytes(b"latest checkpoint")
 writer = EventFileWriter(str(run))
 for i in range(3):
     writer.add_event(Event(step=i, wall_time=i+1, summary=Summary(value=[
@@ -34,8 +36,8 @@ with sync_playwright() as p:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto("http://127.0.0.1:8765/runs")
-    expect(page.locator(".studio-dock-panel")).to_have_count(5)
-    expect(page.locator(".studio-dock-split")).to_have_count(4, timeout=20000)
+    expect(page.locator(".studio-dock-panel")).to_have_count(4)
+    expect(page.locator(".studio-dock-split")).to_have_count(3, timeout=20000)
     expect(page.get_by_text("5 métricas disponibles").first).to_be_visible(timeout=20000)
     metrics = page.locator('[data-dock-key="metrics"]')
     terminal = page.locator('[data-dock-key="console"]')
@@ -79,8 +81,8 @@ with sync_playwright() as p:
     assert root["x"] + root["width"] <= 1441
     assert root["y"] + root["height"] <= 901
     page.get_by_role("button", name="Añadir panel de métricas").click()
-    expect(page.locator(".studio-dock-panel")).to_have_count(6)
-    expect(page.locator(".studio-dock-split")).to_have_count(5)
+    expect(page.locator(".studio-dock-panel")).to_have_count(5)
+    expect(page.locator(".studio-dock-split")).to_have_count(4)
     extra = page.locator('[data-dock-key="metrics-1"]')
     src = extra.locator(".studio-dock-handle").bounding_box()
     dst = terminal.bounding_box()
@@ -97,13 +99,27 @@ with sync_playwright() as p:
     assert {row["metric"] for row in rows} == {"Train/mean_reward", "Train/mean_reward/time", "Residual/rms", "Train/mean_episode_length", "Loss/value_function", "Loss/surrogate"}
     saved = page.evaluate("JSON.parse(localStorage.getItem('legged-studio-dock-v2')).tree")
     page.reload()
-    expect(page.locator(".studio-dock-panel")).to_have_count(6, timeout=20000)
-    expect(page.locator(".studio-dock-split")).to_have_count(5)
+    expect(page.locator(".studio-dock-panel")).to_have_count(5, timeout=20000)
+    expect(page.locator(".studio-dock-split")).to_have_count(4)
     assert page.evaluate("JSON.parse(localStorage.getItem('legged-studio-dock-v2')).tree") == saved
     page.wait_for_function("""() => {
         const a=document.querySelector('[data-metric="Train/mean_reward"]');
         const b=document.querySelector('[data-metric="Train/mean_episode_length"]');
         return a && b && Number(a.style.order)>Number(b.style.order);
     }""", timeout=20000)
+    expect(page.locator('[data-dock-key="status"]')).to_have_count(0)
+    page.locator(".studio-run-rename").click()
+    page.get_by_label("Nombre", exact=True).fill("Prueba residual q y dq")
+    page.get_by_role("button", name="Guardar nombre", exact=True).click()
+    expect(page.get_by_text("Prueba residual q y dq", exact=True).first).to_be_visible()
+    page.get_by_role("button", name="Gestionar checkpoints").click()
+    page.get_by_role("button", name="Seleccionar antiguos").click()
+    page.get_by_role("button", name="Eliminar seleccionados").click()
+    page.get_by_role("button", name="Eliminar definitivamente").click()
+    expect(page.get_by_text("Eliminados 1 checkpoints", exact=False)).to_be_visible()
+    assert not (run / "model_50.pt").exists()
+    assert (run / "model_100.pt").is_file()
+    assert (run / "experiment.json").is_file()
+    assert json.loads((run / "studio_name.json").read_text())["name"] == "Prueba residual q y dq"
     assert not errors, errors
     browser.close()
