@@ -23,9 +23,11 @@ def git_head(directory: Path) -> str | None:
         return None
 
 
-def initialize_run(cfg: dict, src: Path) -> Path:
+def initialize_run(cfg: dict, src: Path, *, purpose="train") -> Path:
     out = ROOT / "outputs"
-    out.mkdir(exist_ok=True)
+    if purpose in {"play", "smoke"}:
+        out = out / "simulations"
+    out.mkdir(parents=True, exist_ok=True)
     now = datetime.now(timezone.utc)
     timestamp = now.strftime("%Y%m%dT%H%M%SZ")
     robot = str(cfg["robot"]["name"])
@@ -55,7 +57,7 @@ def initialize_run(cfg: dict, src: Path) -> Path:
         except importlib.metadata.PackageNotFoundError:
             versions[name] = None
     write_json(folder / "manifest.json", {
-        "utc": timestamp, "platform": platform.platform(),
+        "utc": timestamp, "purpose": purpose, "experiment": cfg["experiment"]["name"], "platform": platform.platform(),
         "python": platform.python_version(), "git": hashes, "packages": versions,
         "robot": cfg["robot"]["name"], "nominal_mode": cfg["controller"]["mode"],
     })

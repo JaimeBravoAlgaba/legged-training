@@ -143,15 +143,45 @@ class ExperimentDraft:
             if old_agent["policy"].get(key) != agent["policy"].get(key):
                 raise ConfigError(f"Fine-tuning incompatible: {key}")
 
-    def save(self, new_name=None):
+    @classmethod
+    def from_snapshot(cls, store, run):
+        """Restore effective parameters without altering the source run."""
+        from legged_training.run_management import checked_run
+        run = checked_run(run, store.root)
+        meta = json.loads((run / "experiment.json").read_text())
+        available = store.names("experiments")
+        if not available:
+            raise ConfigError("Se necesita al menos una plantilla de experimento")
+        draft = cls(store, available[0])
+        for key in SELECTORS:
+            text = (run / "configs" / f"{key}.yaml").read_text()
+            store.validate(text)
+            draft.texts[key] = text
+        # Effective JSON includes CLI overrides, unlike the original YAML.
+        import yaml
+        draft.texts["experiment"] = yaml.safe_dump(meta, sort_keys=False)
+        # Scenario snapshot may include inline overrides.
+        scenario = {k:v for k,v in meta["scenario"].items() if k != "config"}
+        draft.patch("scenario", scenario)
+        return draft
+
+    def save(self, new_name=None, *, shared=False):
         self.build(preview=True)
         names = dict(self.names)
         if new_name:
             self.store.path("experiments", new_name, must_exist=False)
             names["experiment"] = new_name
-            for key in SELECTORS:
-                if self.texts[key] != self.original[key]:
-                    names[key] = f"{new_name}_{key}"
+        # Local edits never overwrite a library resource by default. Reuse
+        # the same private component on subsequent saves, not numbered versions.
+        for key in SELECTORS:
+            if self.texts[key] == self.original[key]:
+                continue
+            if new_name:
+                names[key] = f"{new_name}_{key}"
+            elif not shared:
+                private = f"{names['experiment']}_{key}"
+                if names[key] != private:
+                    names[key] = private
         docs = self.documents(new_name, names)
         pending = []
         for key, text in docs.items():
@@ -169,7 +199,7 @@ class ExperimentDraft:
                     continue
             else:
                 if self.store.path(GROUPS[key], target, must_exist=False).exists():
-                    raise ConfigError(f"Ya existe {GROUPS[key]}/{target}")
+                    raise ConfigError(f"Ya existe {GROUPS[key]}/{target}; selecciona ese recurso o elige otro nombre")
                 original = None
             pending.append((key,target,text,create,original))
         # Write components first; publish experiment selector last.

@@ -13,7 +13,27 @@ def existing_runs(root: Path = ROOT) -> dict[str, Path]:
     if not outputs.is_dir():
         return {}
     return {p.name: p for p in sorted(outputs.iterdir(), reverse=True)
-            if p.is_dir() and not p.is_symlink() and (p / "experiment.json").is_file()}
+            if p.is_dir() and not p.is_symlink() and (p / "experiment.json").is_file()
+            and not (p / "smoke.json").is_file()}
+
+
+def training_runs(jobs):
+    """Exclude known historical nominal/smoke sessions without hiding unknown old training runs."""
+    runs = existing_runs(jobs.root)
+    training, simulation = set(), set()
+    for rec in jobs.list_all(limit=500):
+        try:
+            item = jobs.status(rec["id"])
+            path = item.get("run")
+            if not path:
+                continue
+            if item["kind"] in {"train", "finetune", "resume"}:
+                training.add(path)
+            elif item["kind"] in {"play", "smoke"} and "--run" not in __import__("json").loads(item["argv"]):
+                simulation.add(path)
+        except (OSError, ValueError, KeyError):
+            continue
+    return {name:path for name,path in runs.items() if str(path) not in simulation or str(path) in training or checkpoints(path)}
 
 
 def checkpoints(run: Path) -> list[str]:

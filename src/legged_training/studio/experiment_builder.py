@@ -71,7 +71,7 @@ class ExperimentBuilder:
                 (files / f"{key}.yaml").write_text(overridden, encoding="utf-8")
             # Replace the experiment's selectors; do not mutate its original.
             selection = {
-                "experiment.name": f"studio_{experiment}_{identifier}",
+                "experiment.name": experiment,
                 "robot.name": robot_name,
                 "robot.config": str(files / "robot.yaml"),
                 "controller.mode": mode,

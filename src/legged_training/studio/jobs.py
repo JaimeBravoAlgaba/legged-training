@@ -233,6 +233,12 @@ class JobService:
             pass
         return data
 
+    def delete_run(self, run: Path) -> None:
+        if self._running_heavy():
+            raise ValueError("Detén primero las ejecuciones activas de Studio")
+        from legged_training.run_management import delete_run
+        delete_run(run, root=self.root)
+
     def delete_checkpoints(self, run: Path, names: list[str]) -> int:
         # Be conservative while any managed process may be opening a snapshot.
         if self._running_heavy():

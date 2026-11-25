@@ -81,7 +81,7 @@ def execute(args, cfg: dict, src: Path, *, app=None):
     ):
         # A new nominal GUI session snapshots the current experiment/YAML
         # exactly like training; existing RL runs remain immutable.
-        run = initialize_run(cfg, src)
+        run = initialize_run(cfg, src, purpose=args.command)
     else:
         run = Path(args.run).resolve()
     from contextlib import ExitStack

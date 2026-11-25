@@ -26,12 +26,14 @@ def validate_run_name(value):
     return name
 
 
-def checked_run(run, root=ROOT):
+def checked_run(run, root=ROOT, *, simulation=False):
     path = Path(run)
     if path.is_symlink():
         raise ValueError("No se admiten enlaces simbólicos")
     path = path.resolve()
-    if path.parent != (Path(root) / "outputs").resolve() or not (path / "experiment.json").is_file():
+    outputs = (Path(root) / "outputs").resolve()
+    allowed = {outputs, outputs / "simulations"} if simulation else {outputs}
+    if path.parent not in allowed or not (path / "experiment.json").is_file():
         raise ValueError("Run no válido")
     return path
 
@@ -56,7 +58,7 @@ def run_name(run):
 
 
 def rename_run(run, name, root=ROOT):
-    run = checked_run(run, root)
+    run = checked_run(run, root, simulation=True)
     name = validate_run_name(name)
     fd, filename = tempfile.mkstemp(prefix=".studio-name-", dir=run)
     try:
@@ -106,3 +108,11 @@ def delete_checkpoints(run, names, *, root=ROOT):
         for name in names:
             (run / name).unlink()
         return sum(available[name] for name in names)
+
+
+def delete_run(run, *, root=ROOT):
+    """Remove only a validated training directory, never its source template."""
+    import shutil
+    run = checked_run(run, root)
+    with run_lock(run):
+        shutil.rmtree(run)
