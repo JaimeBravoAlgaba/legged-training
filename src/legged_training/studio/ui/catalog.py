@@ -8,6 +8,8 @@ from legged_training.studio.ui.layout import shell, notify_error, panel_heading
 
 
 def configuration_editor(group: str, selected: str = ""):
+    from .robot_viewer import robot_viewer, reload_viewer
+    from ..robot_preview import preview_signature
     store = ConfigStore()
     state = {"name": selected or None, "source": "", "editor": None}
 
@@ -56,8 +58,8 @@ def configuration_editor(group: str, selected: str = ""):
             names.append(selected)
         name = state["name"] if state["name"] in names else (names[0] if names else None)
         state["name"] = name
-        with ui.row().classes("w-full items-start gap-4").style("flex-wrap:wrap"):
-            with ui.card().classes("studio-panel").style("width:245px;max-width:100%"):
+        with ui.row().classes("w-full items-start gap-4" + (" studio-robots-grid" if group == "robots" else "")).style("flex-wrap:wrap"):
+            with ui.card().classes("studio-panel" + (" studio-robots-library" if group == "robots" else "")).style("width:245px;max-width:100%"):
                 panel_heading("Archivos", f"configs/{group}")
                 for entry in names:
                     ui.button(entry + ".yaml", icon="description",
@@ -82,27 +84,31 @@ def configuration_editor(group: str, selected: str = ""):
             if not name:
                 ui.label("Crea un archivo YAML para empezar.").classes("studio-muted")
                 return
-            with ui.card().classes("studio-panel flex-1").style("min-width:290px"):
+            with ui.card().classes("studio-panel flex-1" + (" studio-robots-editor" if group == "robots" else "")).style("min-width:290px"):
                 source = store.read(group, name)
                 state["source"] = source
+                frame = None
                 panel_heading(name + ".yaml", f"configs/{group}/{name}.yaml")
                 status = ui.label("Sin cambios").classes("studio-muted")
                 editor = ui.codemirror(source, language="yaml").classes("w-full").style(
                     "height: max(420px, 61vh);border:1px solid #3a4355;border-radius:8px")
                 state["editor"] = editor
                 def changed(_):
-                    status.text = "Cambios sin guardar" if dirty() else "Sin cambios"
+                    status.text = ("Cambios sin guardar · vista del último YAML guardado" if group == "robots" else "Cambios sin guardar") if dirty() else "Sin cambios"
                     mark_browser_dirty(dirty())
                 editor.on_value_change(changed)
                 def save():
                     try:
                         if store.read(group, name) != state["source"]:
                             raise ConfigError("El archivo cambió fuera de Studio. Recarga antes de guardar.")
+                        old_signature = preview_signature(store.validate(state["source"])) if group == "robots" else None
                         store.write(group, name, str(editor.value))
                         state["source"] = store.read(group, name)
                         editor.value = state["source"]
                         status.text = "Guardado"
                         mark_browser_dirty(False)
+                        if frame is not None and old_signature != preview_signature(store.validate(state["source"])):
+                            reload_viewer(frame, name)
                         ui.notify("YAML guardado", type="positive")
                     except Exception as exc:
                         notify_error(exc)
@@ -134,6 +140,8 @@ def configuration_editor(group: str, selected: str = ""):
                         ui.button("Eliminar", color="negative", on_click=remove)
                     ui.button("Eliminar", icon="delete", color="negative",
                               on_click=lambda: guard(confirmation.open)).props("flat")
+            if group == "robots":
+                frame = robot_viewer(name)
     content()
 
 
@@ -157,6 +165,17 @@ def environments(name: str = ""):
 @ui.page("/robots")
 def robots(name: str = ""):
     shell("/robots", "Robots", "Modelos y configuraciones físicas. Valida cada nuevo modelo antes de simular.")
+    ui.add_head_html("""<style>
+.studio-robots-grid{display:grid!important;grid-template-columns:minmax(155px, .8fr) minmax(290px,2fr) minmax(310px,2.3fr);gap:12px!important;align-items:start}
+.studio-robots-grid>.studio-panel{width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box}
+.studio-robots-library{max-height:calc(100vh - 200px);overflow:auto}
+.studio-robots-editor{min-width:0}
+.studio-robot-viewer{position:sticky;top:70px;height:calc(100vh - 200px);min-height:390px;display:flex;flex-direction:column;flex-wrap:nowrap;gap:8px!important}
+.studio-robot-frame{display:block;width:100%;border:0;flex:1 1 0;min-height:0;background:#141b26;border-radius:7px}
+@media(max-width:1150px){.studio-robots-grid{grid-template-columns:minmax(140px,.6fr) minmax(250px,1fr)}
+.studio-robot-viewer{grid-column:2;position:relative;top:0;height:460px}}
+@media(max-width:650px){.studio-robots-grid{grid-template-columns:minmax(0,1fr)}.studio-robot-viewer{grid-column:auto}}
+</style>""")
     configuration_editor("robots", name)
 
 

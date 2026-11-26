@@ -12,7 +12,7 @@ dependencies = ["numpy>=1.24", "PyYAML>=6.0"]
 [project.optional-dependencies]
 test = ["pytest>=7", "ruff>=0.8", "ruamel.yaml>=0.18"]
 soberano = ["xacro"]
-studio = ["nicegui>=2.15,<4", "ruamel.yaml>=0.18", "plotly>=5", "tensorboard>=2.14,<3", "psutil>=5.9", "nvidia-ml-py>=12"]
+studio = ["nicegui>=2.15,<4", "ruamel.yaml>=0.18", "plotly>=5", "tensorboard>=2.14,<3", "psutil>=5.9", "nvidia-ml-py>=12", "xacro"]
 
 export = ["onnx>=1.14", "onnxruntime>=1.17"]
 
@@ -23,6 +23,9 @@ legged-studio-cli = "legged_training.studio.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"legged_training.studio" = ["static/robot_viewer/*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

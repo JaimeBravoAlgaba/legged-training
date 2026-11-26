@@ -13,4 +13,8 @@ fi
 [[ -x "$ROOT/.venv-studio/bin/legged-studio" ]] || {
   echo "Studio missing; run scripts/studio/bootstrap.sh" >&2; exit 2;
 }
+export PATH="$ROOT/.venv-studio/bin:$PATH"
+if ! "$ROOT/.venv-studio/bin/python" -m legged_training.studio.viewer_vendor --check; then
+  "$ROOT/.venv-studio/bin/python" -m legged_training.studio.viewer_vendor || echo "3D viewer dependencies missing; other Studio pages remain available." >&2
+fi
 exec "$ROOT/.venv-studio/bin/legged-studio" --host 127.0.0.1 --port "${STUDIO_PORT:-8080}"

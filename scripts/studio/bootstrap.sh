@@ -15,4 +15,5 @@ fi
 command -v python3 >/dev/null || { echo "python3 is required" >&2; exit 2; }
 python3 -m venv "$ROOT/.venv-studio"
 "$ROOT/.venv-studio/bin/python" -m pip install -e "$ROOT[studio]"
+"$ROOT/.venv-studio/bin/python" -m legged_training.studio.viewer_vendor
 echo "Studio installed. Start with: $ROOT/scripts/studio/start.sh"

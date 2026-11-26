@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="es"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self'; connect-src 'self'; img-src 'self' data: blob:; object-src 'none'; worker-src 'self' blob:">
+<link rel="stylesheet" href="./viewer.css">
+<script type="importmap">{"imports":{"three":"/robot-preview/vendor/three/build/three.module.js","three/addons/":"/robot-preview/vendor/three/examples/jsm/","urdf-loader":"/robot-preview/vendor/urdf-loader/src/URDFLoader.js"}}</script>
+</head><body>
+<header>
+  <div class="modes" aria-label="Modo de visualización">
+    <button data-mode="visual" aria-pressed="true">Visual</button><button data-mode="collisions" aria-pressed="false">Colisiones</button><button data-mode="overlay" aria-pressed="false">Superpuesto</button>
+  </div>
+  <button id="reload" title="Recargar descripción y meshes" aria-label="Recargar modelo">↻</button>
+</header>
+<main id="viewport">
+  <div id="status" role="status" data-state="loading">Cargando visor…</div>
+  <div class="views" aria-label="Cámara">
+    <button data-view="iso" title="Vista isométrica">ISO</button>
+    <button data-view="front" title="Vista frontal (+X)">FR</button>
+    <button data-view="side" title="Vista lateral (+Y)">LAT</button>
+    <button data-view="top" title="Vista superior (+Z)">SUP</button>
+    <button data-view="reset" title="Restablecer vista" aria-label="Restablecer vista">⌂</button>
+  </div>
+  <div id="axes"><span class="x">X</span> <span class="y">Y</span> <span class="z">Z</span></div>
+</main>
+<footer><div id="metadata">Sin modelo</div><details id="warnings" hidden><summary>Advertencias</summary><ul id="warning-list"></ul></details></footer>
+<script type="module" src="./boot.js"></script></body></html>
