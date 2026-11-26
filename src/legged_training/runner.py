@@ -197,6 +197,11 @@ def _execute_run(args, cfg, src, run, *, app=None):
                 # Evaluation can compare Static baseline with a saved policy.
                 pass
             policy = None if baseline else runner.get_inference_policy(device=wrapped.device)
+            if args.command == "evaluate":
+                # Re-seed after policy construction; different terminations can
+                # still change subsequent command draws.
+                torch.manual_seed(train_cfg["seed"])
+                torch.cuda.manual_seed_all(train_cfg["seed"])
             initial = wrapped.get_observations()
             observations = initial[0] if isinstance(initial, tuple) else initial
             finished = 0
@@ -208,6 +213,7 @@ def _execute_run(args, cfg, src, run, *, app=None):
             sums = {"vx_abs_error": 0.0, "vy_abs_error": 0.0, "wz_abs_error": 0.0,
                     "tilt_rms_rad": 0.0, "height_abs_error_m": 0.0,
                     "cpp_batch_ms": 0.0, "gpu_to_cpu_ms": 0.0, "cpu_to_gpu_ms": 0.0}
+            torque_sq_sum = 0.0
             max_steps = max(100, int(args.episodes * float(cfg["simulation"]["episode_length_s"]) /
                                      (env.unwrapped.step_dt) * 3))
             with torch.inference_mode():
@@ -236,6 +242,10 @@ def _execute_run(args, cfg, src, run, *, app=None):
                         target_height = u.cfg.base_height_m if u.cfg.observation_version == 1 else u.cfg.base_height_m - u.cfg.foot_radius_m + u.cfg.ground_z_m
                         height_err = torch.abs(d.root_pos_w[:, 2] - u.scene.env_origins[:, 2] - target_height)
                         sums["height_abs_error_m"] += float(height_err.mean().item())
+                    if u.cfg.observation_version == 2 and hasattr(u, "_last_step_metrics"):
+                        torque_sq_sum += float(u._last_step_metrics["Effort/target_rms_Nm"].square().item())
+                    else:
+                        torque_sq_sum += float(u.adapter.last_torque.square().mean().item())
                     timing = u.adapter.last_timing
                     for key in ("cpp_batch", "gpu_to_cpu", "cpu_to_gpu"):
                         sums[key + "_ms"] += float(timing.get(key + "_s", 0.)) * 1e3
@@ -248,6 +258,7 @@ def _execute_run(args, cfg, src, run, *, app=None):
                         print(f"evaluation step={steps} finished={finished} mean_step_reward={reward_sum/steps:.3f}")
             metrics = {key: val / max(steps, 1) for key, val in sums.items()}
             metrics["tilt_rms_rad"] = math.sqrt(metrics["tilt_rms_rad"])
+            metrics["target_torque_rms_Nm"] = math.sqrt(torque_sq_sum / max(steps, 1))
             result = {"episodes_finished": finished, "terminated": fallen,
                       "termination_counts": dict(zip(("low_height", "tilt", "controller_failure", "timeout"), end_counts)),
                       "completion_fraction": end_counts[3] / max(finished, 1),

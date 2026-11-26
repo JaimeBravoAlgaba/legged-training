@@ -48,8 +48,8 @@ with sync_playwright() as p:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.goto("http://127.0.0.1:8765/runs")
-    expect(page.locator(".studio-dock-panel")).to_have_count(4)
-    expect(page.locator(".studio-dock-split")).to_have_count(3, timeout=20000)
+    expect(page.locator(".studio-dock-panel")).to_have_count(3)
+    expect(page.locator(".studio-dock-split")).to_have_count(2, timeout=20000)
     expect(page.get_by_text("5 métricas disponibles").first).to_be_visible(timeout=20000)
     expect(page.locator(".studio-page-actions").get_by_role("button",name="Exportar CSV completo")).to_be_visible()
     expect(page.locator(".studio-run-iterations")).to_have_text("3 / 10 iteraciones",timeout=20000)
@@ -104,8 +104,8 @@ with sync_playwright() as p:
     assert root["x"] + root["width"] <= 1441
     assert root["y"] + root["height"] <= 901
     page.get_by_role("button", name="Añadir panel de métricas").click()
-    expect(page.locator(".studio-dock-panel")).to_have_count(5)
-    expect(page.locator(".studio-dock-split")).to_have_count(4)
+    expect(page.locator(".studio-dock-panel")).to_have_count(4)
+    expect(page.locator(".studio-dock-split")).to_have_count(3)
     extra = page.locator('[data-dock-key="metrics-1"]')
     src = extra.locator(".studio-dock-handle").bounding_box()
     dst = terminal.bounding_box()
@@ -122,8 +122,8 @@ with sync_playwright() as p:
     assert {row["metric"] for row in rows} == {"Train/mean_reward", "Train/mean_reward/time", "Residual/rms", "Train/mean_episode_length", "Loss/value_function", "Loss/surrogate"}
     saved = page.evaluate("JSON.parse(localStorage.getItem('legged-studio-dock-v2')).tree")
     page.reload()
-    expect(page.locator(".studio-dock-panel")).to_have_count(5, timeout=20000)
-    expect(page.locator(".studio-dock-split")).to_have_count(4)
+    expect(page.locator(".studio-dock-panel")).to_have_count(4, timeout=20000)
+    expect(page.locator(".studio-dock-split")).to_have_count(3)
     assert page.evaluate("JSON.parse(localStorage.getItem('legged-studio-dock-v2')).tree") == saved
     page.wait_for_function("""() => {
         const a=document.querySelector('[data-metric="Train/mean_reward"]');
@@ -135,8 +135,15 @@ with sync_playwright() as p:
     page.get_by_label("Nombre", exact=True).fill("Prueba residual q y dq")
     page.get_by_role("button", name="Guardar nombre", exact=True).click()
     expect(page.get_by_text("Prueba residual q y dq", exact=True).first).to_be_visible()
-    page.get_by_role("button", name="Gestionar checkpoints").click()
-    page.get_by_role("button", name="Seleccionar antiguos").click()
+    expect(page.locator('[data-dock-key="history"]')).to_have_count(0)
+    expect(page.locator(".studio-run-chooser")).to_be_visible()
+    expect(page.get_by_role("button",name="Simular checkpoint",exact=True)).to_have_count(0)
+    page.get_by_role("button",name="Antiguos",exact=True).click()
+    expect(page.get_by_text("1 seleccionados",exact=False)).to_be_visible()
+    page.get_by_role("button",name="Evaluar headless",exact=True).click()
+    expect(page.get_by_text("Comparar checkpoints en headless",exact=True)).to_be_visible()
+    expect(page.get_by_label("Episodios por política")).to_have_value("32")
+    page.get_by_role("button",name="Cancelar",exact=True).click()
     page.get_by_role("button", name="Eliminar seleccionados").click()
     page.get_by_role("button", name="Eliminar definitivamente").click()
     expect(page.get_by_text("Eliminados 1 checkpoints", exact=False)).to_be_visible()
@@ -144,11 +151,21 @@ with sync_playwright() as p:
     assert (run / "model_100.pt").is_file()
     assert (run / "experiment.json").is_file()
     assert json.loads((run / "studio_name.json").read_text())["name"] == "Prueba residual q y dq"
-    page.get_by_role("button", name="Simular checkpoint", exact=True).click()
-    page.wait_for_url("**/simulation?**")
-    expect(page.get_by_text("Política RL (checkpoint)", exact=True)).to_be_visible()
-    expect(page.get_by_role("button",name="Iniciar simulación",exact=True)).to_be_visible()
-    expect(page.get_by_role("button",name="Reanudar PPO",exact=True)).to_have_count(0)
-    expect(page.get_by_text("Historial de simulaciones",exact=True)).to_be_visible()
+    (run/"evaluations").mkdir(exist_ok=True)
+    for index,nominal in enumerate((True,False)):
+        (run/"evaluations"/f"test_{index}.json").write_text(json.dumps({
+            "comparison_id":"test_batch","nominal_only":nominal,
+            "checkpoint":None if nominal else str(run/"model_100.pt"),
+            "mean_step_reward":0.1+index,"completion_fraction":1.0,
+            "episodes_finished":32,"metrics":{"vx_abs_error":0.1-index*0.05},
+        }))
+    page.get_by_role("button",name="Resultados de evaluación",exact=True).click()
+    expect(page.get_by_role("columnheader",name="Nominal",exact=True)).to_be_visible()
+    expect(page.get_by_role("columnheader",name="model_100.pt",exact=True)).to_be_visible()
+    expect(page.get_by_text("vx_abs_error",exact=True)).to_be_visible()
+    page.get_by_role("button",name="Cerrar",exact=True).click()
+    page.locator(".studio-page-actions").get_by_role("button",name="Comparar runs",exact=True).click()
+    expect(page.get_by_text("Comparar métricas entre ejecuciones",exact=True)).to_be_visible()
+    page.get_by_role("button",name="Cerrar",exact=True).click()
     assert not errors, errors
     browser.close()

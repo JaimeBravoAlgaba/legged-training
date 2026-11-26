@@ -79,7 +79,7 @@ def runs(job: str = "", run: str = ""):
         ui.button("Comparar runs",icon="compare",on_click=lambda:comparison_dialog.open()).props("outline dense")
         with ui.dialog() as comparison_dialog,ui.card().classes("w-full").style("max-width:600px"):
             ui.label("Comparar métricas entre ejecuciones").classes("text-h6")
-            comparisons=ui.select({},multiple=True,label="Comparar runs").props("outlined dense use-input use-chips").classes("w-full")
+            comparisons=ui.select({},multiple=True,label="Comparar runs",use_input=True).props("outlined dense use-chips").classes("w-full")
             ui.button("Cerrar",on_click=comparison_dialog.close).props("flat")
         ui.button("Comparar YAML", icon="compare_arrows", on_click=lambda: config_diff()).props("flat dense")
         ui.button("Restablecer distribución", icon="dashboard_customize", on_click=lambda: ui.run_javascript("window.leggedDock.reset()")).props("flat dense").tooltip("Arrastra las cabeceras para mover paneles y los separadores para redimensionarlos")
@@ -88,7 +88,7 @@ def runs(job: str = "", run: str = ""):
     with ui.element("div").classes("studio-run-status"):
         with ui.column().classes("studio-run-identity gap-1"):
             with ui.row().classes("w-full items-center no-wrap gap-1"):
-                chooser = ui.select({},label="Ejecución").props("outlined dense use-input hide-bottom-space").classes("studio-run-chooser")
+                chooser = ui.select({},label="Ejecución",use_input=True).props("outlined dense hide-bottom-space").classes("studio-run-chooser")
                 rename_button = ui.button(icon="edit", on_click=lambda: rename_dialog()).props("flat dense round size=sm")
                 rename_button.classes("studio-run-rename").tooltip("Renombrar ejecución")
                 rename_button.set_visibility(False)
@@ -112,7 +112,7 @@ def runs(job: str = "", run: str = ""):
             with ui.row().classes("items-center gap-2"):
                 timing = ui.label("").classes("studio-muted text-caption")
                 with ui.dialog() as confirmation, ui.card():
-                    ui.label("¿Solicitar el cierre de Isaac y su grupo de procesos? Los checkpoints ya guardados se conservan.")
+                    ui.label("¿Detener el trabajo activo? Se conservarán los checkpoints y las evaluaciones ya guardadas.")
                     def stop():
                         try:
                             item = batch_state["item"] if batch_state["item"] and batch_state["item"]["status"] in ACTIVE else current["item"]
@@ -170,7 +170,7 @@ def runs(job: str = "", run: str = ""):
             selection_info=ui.label("0 seleccionados").classes("studio-muted text-caption")
             with ui.row().classes("w-full gap-1 items-center"):
                 evaluate_button=ui.button("Evaluar headless",icon="assessment",on_click=lambda:evaluate_dialog()).props("dense").classes("flex-1")
-                delete_button=ui.button(icon="delete_outline",color="negative",on_click=lambda:checkpoint_dialog()).props("outline dense").tooltip("Eliminar seleccionados")
+                delete_button=ui.button(icon="delete_outline",color="negative",on_click=lambda:checkpoint_dialog()).props('outline dense aria-label="Eliminar seleccionados"').tooltip("Eliminar seleccionados")
             evaluate_button.set_enabled(False)
             delete_button.set_enabled(False)
             ui.separator()
@@ -221,7 +221,7 @@ def runs(job: str = "", run: str = ""):
             ui.label(", ".join(chosen)).classes("text-caption").style("overflow-wrap:anywhere")
             episodes=ui.number("Episodios por política",value=32,min=1,max=10000,format="%.0f").props("outlined dense")
             nominal=ui.checkbox("Incluir controlador nominal (baseline)",value=True)
-            ui.label("Mismo snapshot, semilla y escenario. Las evaluaciones se ejecutan secuencialmente; las terminaciones pueden cambiar la secuencia de comandos de cada política.").classes("studio-muted text-caption")
+            ui.label("Mismo snapshot, semilla y escenario. Los episodios solicitados son un mínimo; los entornos paralelos pueden superar esa cifra. Las terminaciones pueden cambiar la secuencia de comandos.").classes("studio-muted text-caption")
             def launch():
                 try:
                     identity=jobs.compare_checkpoints(path,chosen,episodes=int(episodes.value or 32),nominal=bool(nominal.value))
@@ -254,11 +254,18 @@ def runs(job: str = "", run: str = ""):
                 identity=data.get("comparison_id") or file.stem
                 groups.setdefault(identity,[]).append(data)
             except (OSError,ValueError):continue
+        if not groups:
+            for filename in ("evaluation_nominal.json","evaluation_policy.json"):
+                try:
+                    data=json.loads((path/filename).read_text())
+                    groups.setdefault("Últimos resultados (histórico)",[]).append(data)
+                except (OSError,ValueError):continue
         with ui.dialog() as dialog,ui.card().classes("w-full").style("max-width:1050px"):
             ui.label("Resultados de evaluación").classes("text-h6")
             if not groups:ui.label("Todavía no hay evaluaciones guardadas.").classes("studio-muted")
             else:
                 options={key:f"{key} · {len(values)} evaluaciones" for key,values in groups.items()}
+                ui.label("Los lotes interrumpidos pueden contener resultados parciales.").classes("studio-muted text-caption")
                 choice=ui.select(options,value=next(iter(options)),label="Comparación").props("outlined dense").classes("w-full")
                 table_box=ui.column().classes("w-full").style("overflow:auto;max-height:60vh")
                 def render():
@@ -751,14 +758,13 @@ def runs(job: str = "", run: str = ""):
             else:
                 batch_label.text="Sin comparaciones"
                 batch_progress.set_visibility(False)
-            if not batch_active:console_item=item if item else batch
+            if not batch_active:console_item=item if item and item["status"] in ACTIVE else batch or item
             stop_button.set_visibility(batch_active or bool(item and item["status"] in ACTIVE))
+            stop_button.text="Detener evaluación" if batch_active else "Detener"
             signature = (str(run), tuple((p.name,p.stat().st_mtime_ns) for p in
                          sorted(run.glob("*.json")))) if run else None
-            if signature != current["result_signature"]:
-                current["run"] = run
-                current["result_signature"] = signature
-                pass
+            current["run"] = run
+            current["result_signature"] = signature
             update_checkpoints(run)
             if console_item and console_item["id"] != log_state["key"]:
                 log_state.update(reader=LogReader(Path(console_item["logfile"])), key=console_item["id"])

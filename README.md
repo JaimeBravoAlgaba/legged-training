@@ -773,3 +773,16 @@ automatically validates the recipe; there is no redundant Validate button.
 Training a draft preserves the other open recipes; the panel provides a link to
 the new run. Saved open recipes and dock arrangements are remembered in the
 browser; unsaved edits are session-local and protected by an unload warning.
+
+### Checkpoint comparison in Runs
+
+Select the run in the fixed header and compare training metrics via the toolbar.
+The default dock has three panels (Checkpoints, Metrics, Console). Select weights
+in the checkpoint list for permanent deletion or sequential headless evaluation.
+Each batch can include a nominal baseline and uses the frozen configuration and
+seed. Parallel environments can exceed the requested episode count; policies
+with different terminations can receive different subsequent commands. Results
+are tagged by comparison ID in the run's evaluations directory. The worker stops
+at the first failed evaluation and keeps completed results. Interactive play
+remains in Simulation; resume, export, fine-tune and snapshot actions are in
+context menus.

@@ -173,6 +173,21 @@ class WorkerTest(unittest.TestCase):
                     proc.terminate()
                     proc.wait(timeout=25)
 
+    def test_worker_sequences_and_stops_on_failure(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder=Path(temp)
+            commands=[[sys.executable,"-c","print('FIRST')"],
+                      [sys.executable,"-c","print('SECOND'); raise SystemExit(2)"],
+                      [sys.executable,"-c","print('THIRD')"]]
+            (folder/"spec.json").write_text(json.dumps({"argv":commands[0],"commands":commands,
+                 "labels":["Nominal","model_50.pt","model_100.pt"],"cwd":str(folder),"env":{}}))
+            proc=subprocess.run([sys.executable,"-m","legged_training.studio.worker",str(folder)],timeout=20)
+            self.assertEqual(proc.returncode,2)
+            progress=json.loads((folder/"batch.json").read_text())
+            self.assertEqual(progress["completed"],1)
+            self.assertEqual(progress["current"],"model_50.pt")
+            self.assertNotIn("THIRD",(folder/"output.log").read_text())
+
     def test_worker_writes_log_and_exit_status(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
