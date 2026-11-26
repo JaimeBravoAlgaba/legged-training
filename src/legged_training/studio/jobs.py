@@ -139,6 +139,43 @@ class JobService:
         return job_id
 
 
+    def compare_checkpoints(self, run: Path, names: list[str], *, episodes: int = 32, nominal: bool = True) -> str:
+        """One supervised job, one Isaac process at a time, independent of browser lifetime."""
+        from legged_training.run_management import checked_run, checkpoint_sizes
+        run = checked_run(run, self.root)
+        names = list(dict.fromkeys(names))
+        if not names or any(name not in checkpoint_sizes(run) for name in names):
+            raise ValueError("Selecciona checkpoints existentes")
+        if not 1 <= int(episodes) <= 10000:
+            raise ValueError("Número de episodios inválido")
+        if self._running_heavy():
+            raise ValueError("Detén primero el trabajo activo")
+        python = self.env.isaac_python()
+        if python is None:
+            raise ValueError("Configura primero el intérprete Isaac Lab")
+        identity = uuid.uuid4().hex[:16]
+        folder = self.folder / identity
+        folder.mkdir(parents=True, exist_ok=False)
+        base = [str(python), "-m", "legged_training.cli", "evaluate", "--run", str(run),
+                "--episodes", str(int(episodes)), "--headless"]
+        commands = ([base + ["--nominal-only"]] if nominal else []) + [base + ["--checkpoint", name] for name in names]
+        labels = (["Nominal"] if nominal else []) + names
+        spec = {"argv": commands[0], "commands": commands, "labels": labels, "cwd": str(self.root),
+                "env": {"LEGGED_SRC": str(self.env.cpp_sources()), "PYTHONUNBUFFERED": "1",
+                        "PATH": str(python.parent) + os.pathsep + os.environ.get("PATH", ""),
+                        "LIVESTREAM": "0", "LEGGED_EVALUATION_BATCH": identity}}
+        (folder / "spec.json").write_text(json.dumps(spec, indent=2))
+        (folder / "run.json").write_text(json.dumps({"run": str(run), "command": "compare_checkpoints"}))
+        (folder / "batch.json").write_text(json.dumps({"total": len(commands), "completed": 0, "labels": labels}))
+        process = subprocess.Popen([sys.executable, "-m", "legged_training.studio.worker", str(folder)],
+                    cwd=self.root, start_new_session=True, stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with self._connection() as conn:
+            conn.execute("INSERT INTO jobs VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                         (identity, "compare_checkpoints", datetime.now(timezone.utc).isoformat(),
+                          "Comparación de checkpoints", "running", str(folder), json.dumps(commands[0]), process.pid))
+        return identity
+
     def start_maintenance(self, action: str) -> str:
         """Run a fixed, reviewed shell action with durable logs and no sudo.
 

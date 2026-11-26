@@ -55,9 +55,9 @@ def install_dock(workspace="runs"):
    if(list.length===1)return leaf(list[0]);
    return split('x',1/list.length,leaf(list[0]),columns(list.slice(1)));
  }
- const defaultTree=()=>workspace==='recipes'?columns(panels().map(e=>e.dataset.dockKey)):split('x',.24,
-   split('y',.32,leaf('history'),leaf('results')),
-   split('x',.64,leaf('metrics'),leaf('console')));
+ const defaultTree=()=>workspace==='recipes'?columns(panels().map(e=>e.dataset.dockKey)):split('x',.20,
+   leaf('results'),
+   split('x',.6875,leaf('metrics'),leaf('console')));
  const read=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(_){return null}};
  const old=workspace==='runs'?(read(oldKey)||{}):{};
  let state=read(key)||{tree:defaultTree(),extras:old.extras||[],settings:old.settings||{}};

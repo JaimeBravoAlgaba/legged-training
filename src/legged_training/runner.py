@@ -259,6 +259,9 @@ def _execute_run(args, cfg, src, run, *, app=None):
                 from uuid import uuid4
                 result["seed"] = int(cfg["experiment"]["seed"])
                 result["requested_episodes"] = int(args.episodes)
+                batch_id = os.environ.get("LEGGED_EVALUATION_BATCH")
+                if batch_id:
+                    result["comparison_id"] = batch_id
                 history = run / "evaluations"
                 history.mkdir(exist_ok=True)
                 stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")

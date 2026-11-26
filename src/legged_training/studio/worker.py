@@ -64,17 +64,27 @@ def main():
     forced = False
     cancelled = False
     with log.open("a", encoding="utf-8", buffering=1) as stream:
-        stream.write("$ " + " ".join(spec["argv"]) + "\n")
+        commands = spec.get("commands", [spec["argv"]])
+        labels = spec.get("labels", [""])
+        batch = "commands" in spec
+        completed = 0
         try:
             env = dict(os.environ)
             env.update(spec["env"])
             env["LEGGED_STUDIO_RUN_FILE"] = str(folder / "run.json")
             env["LEGGED_STUDIO_SHUTDOWN_FILE"] = str(folder / "shutdown")
-            if requested or (folder / "stop_requested").exists():
-                cancelled = True
-                rc = -signal.SIGINT
-            else:
-                child = subprocess.Popen(spec["argv"], cwd=spec["cwd"], env=env,
+            for index, argv in enumerate(commands):
+                if requested or (folder / "stop_requested").exists():
+                    cancelled = True
+                    rc = -signal.SIGINT
+                    break
+                (folder / "shutdown").unlink(missing_ok=True)
+                if batch:
+                    _write_json(folder / "batch.json", {"total": len(commands), "completed": completed,
+                        "labels": labels, "current": labels[index]})
+                    stream.write(f"\n[Studio] Evaluación {index+1}/{len(commands)}: {labels[index]}\n")
+                stream.write("$ " + " ".join(argv) + "\n")
+                child = subprocess.Popen(argv, cwd=spec["cwd"], env=env,
                     stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
                     start_new_session=True)
                 _write_json(folder / "child.json", {"pid": child.pid, "pgid": child.pid})
@@ -109,7 +119,14 @@ def main():
                 if forced and not cancelled and rc == 0:
                     rc = 1
                 stream.write(f"[Studio] Isaac process group exited (code {rc}).\n")
+                if rc != 0 or cancelled:
+                    break
+                completed += 1
+                if batch:
+                    _write_json(folder / "batch.json", {"total": len(commands), "completed": completed,
+                        "labels": labels})
         except (OSError, ValueError) as exc:
+            rc = 1
             stream.write(f"Worker could not launch command: {exc}\n")
     _write_json(folder / "exit.json", {
         "returncode": rc, "cancelled": cancelled, "forced": forced,
