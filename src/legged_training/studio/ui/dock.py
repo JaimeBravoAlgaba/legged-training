@@ -154,7 +154,12 @@ def install_dock(workspace="runs"):
    workspaceHeight();reconcile();
    rects=new Map();splitterRects=new Map();
    const map=new Map(panels().map(e=>[e.dataset.dockKey,e]));
-   layout(tree,{x:0,y:0,w:el.clientWidth,h:el.clientHeight},'',map);
+   // A single recipe should retain the same visual width as one of two
+   // recipes on a wide desktop. Leave the other half available for opening
+   // a second recipe; narrow windows still use all the available width.
+   const singleRecipe=workspace==='recipes'&&map.size===1;
+   const width=singleRecipe&&el.clientWidth>=1000?Math.floor((el.clientWidth-gap)/2):el.clientWidth;
+   layout(tree,{x:0,y:0,w:width,h:el.clientHeight},'',map);
    renderSplitters();
    window.leggedCharts?.apply();
  }

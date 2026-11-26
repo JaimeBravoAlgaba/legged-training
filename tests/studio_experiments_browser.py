@@ -13,10 +13,37 @@ with sync_playwright() as p:
     first=panels.nth(0)
     expect(first.locator(".recipe-name input")).to_have_value("soberano_static_residual")
     expect(first.locator(".recipe-ingredient")).to_have_count(4)
+    expect(first.get_by_text("COMPONENTES",exact=True)).to_be_visible()
+    expect(first.get_by_text("INGREDIENTES",exact=True)).to_have_count(0)
+    page.wait_for_function("""() => {
+        const dock=document.querySelector('.studio-dock');
+        const panel=document.querySelector('.recipe-panel');
+        return dock.clientWidth>=1000 && Math.abs(panel.offsetWidth-(dock.clientWidth-7)/2)<3;
+    }""")
+    # The same recipe fills the workspace on a narrower window.
+    page.set_viewport_size({"width":1000,"height":800})
+    page.wait_for_function("""() => {
+        const dock=document.querySelector('.studio-dock');
+        return dock.clientWidth<1000 && Math.abs(document.querySelector('.recipe-panel').offsetWidth-dock.clientWidth)<3;
+    }""")
+    page.set_viewport_size({"width":1920,"height":1080})
     expect(page.get_by_role("button",name="Validar",exact=True)).to_have_count(0)
     expect(first.get_by_label("Física (Hz)",exact=True)).not_to_be_visible()
     first.get_by_text("Opciones avanzadas",exact=True).click()
     expect(first.get_by_label("Física (Hz)",exact=True)).to_be_visible()
+    body=first.locator(".recipe-body")
+    page.wait_for_function("""() => {
+        const body=document.querySelector('.recipe-body');
+        return body.scrollHeight>body.clientHeight+20 && getComputedStyle(body).overflowY==='auto';
+    }""")
+    body.evaluate("(e) => e.scrollTop=e.scrollHeight")
+    assert body.evaluate("(e) => e.scrollTop")>0
+    assert body.evaluate("""e => {
+        const last=e.querySelector('.recipe-advanced').getBoundingClientRect();
+        return last.bottom<=e.getBoundingClientRect().bottom+2;
+    }""")
+    expect(first.get_by_role("button",name="Entrenar",exact=True)).to_be_in_viewport()
+    expect(first.locator(".recipe-name input")).to_be_in_viewport()
     first.get_by_text("Opciones avanzadas",exact=True).click()
     expect(first.get_by_label("Física (Hz)",exact=True)).not_to_be_visible()
     first.locator(".recipe-menu").click()
@@ -24,6 +51,11 @@ with sync_playwright() as p:
     expect(panels).to_have_count(2)
     expect(page.locator(".studio-dock-split")).to_have_count(1,timeout=15000)
     second=panels.nth(1)
+    page.wait_for_function("""() => {
+        const [a,b]=document.querySelectorAll('.recipe-panel');
+        const dock=document.querySelector('.studio-dock');
+        return Math.abs(a.offsetWidth-b.offsetWidth)<3 && Math.abs(a.offsetWidth+b.offsetWidth+7-dock.clientWidth)<3;
+    }""")
     expect(second.get_by_text("Sin guardar",exact=True)).to_be_visible()
     test_name="studio_recipe_browser_test"
     file=Path("configs/experiments")/(test_name+".yaml")

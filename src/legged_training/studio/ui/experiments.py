@@ -74,7 +74,17 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
 .recipe-panel .studio-dock-handle{flex:0 0 auto;width:20px}
 .recipe-name{flex:1;min-width:0}
 .recipe-name input{font-size:13px;font-weight:600}
-.recipe-panel>.recipe-body{padding:12px!important;gap:12px;background:#141b26!important}
+.recipe-panel>.recipe-body{
+  display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;
+  flex:1 1 0!important;min-height:0!important;min-width:0;
+  overflow-y:auto!important;overflow-x:hidden!important;
+  overscroll-behavior-y:contain;scrollbar-gutter:stable;
+  padding:12px!important;gap:12px;background:#141b26!important
+}
+.recipe-panel>.recipe-body>*{flex-shrink:0;max-width:100%}
+.recipe-panel>.recipe-body .recipe-advanced{flex-shrink:0;min-height:0}
+.recipe-panel>.recipe-footer{flex:0 0 auto;min-width:0}
+.recipe-panel>.studio-dock-header{flex-shrink:0}
 .recipe-section{font-size:12px;letter-spacing:.55px;font-weight:600;color:#cbd5e4}
 .recipe-ingredients,.recipe-fields{display:grid;gap:8px;width:100%;min-width:0}
 .recipe-ingredients{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -163,7 +173,7 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
             if card["saved"] is None and draft.names[key]==f"{draft.names['experiment']}_{key}" and draft.names[key] not in store.names(GROUPS[key]):
                 continue
             if store.read(GROUPS[key],draft.names[key])!=draft.original[key]:
-                raise ConfigError(f"{draft.names[key]} cambió en Recursos. Usa Recargar ingredientes en el menú de la receta.")
+                raise ConfigError(f"{draft.names[key]} cambió en Recursos. Usa Recargar componentes en el menú de la receta.")
         if card["saved"] and store.read("experiments",card["saved"])!=draft.original["experiment"]:
             raise ConfigError("El experimento cambió fuera de este panel. Ciérralo y vuelve a abrirlo.")
 
@@ -271,7 +281,7 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
                     raise ConfigError("El recurso tiene ajustes privados pendientes. Guarda o reabre la receta antes de recargar.")
                 draft.select(key,draft.names[key])
             render_body(card);update(card)
-            ui.notify("Ingredientes actualizados",type="positive")
+            ui.notify("Componentes actualizados",type="positive")
         except Exception as exc:error(card,exc)
 
     def yaml_dialog(card):
@@ -280,14 +290,14 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
             initial=draft.documents(name=str(card["name"].value))["experiment"]
             with ui.dialog() as dialog,ui.card().classes("w-full").style("max-width:1000px"):
                 ui.label("YAML de la receta").classes("text-h6")
-                ui.label("Selecciona los ingredientes y modifica el nombre en el panel, no en el YAML.").classes("studio-muted text-caption")
+                ui.label("Selecciona los componentes y modifica el nombre en el panel, no en el YAML.").classes("studio-muted text-caption")
                 editor=ui.codemirror(initial,language="yaml").classes("w-full").style("height:60vh")
                 def apply():
                     try:
                         data=store.validate(editor.value);before=store.validate(initial)
                         for section in ("robot","controller","scenario"):
                             if data.get(section)!=before.get(section):
-                                raise ConfigError("Cambia los ingredientes desde sus tarjetas")
+                                raise ConfigError("Cambia los componentes desde sus tarjetas")
                         if data["agent"]["config"]!=before["agent"]["config"] or data["experiment"]["name"]!=before["experiment"]["name"]:
                             raise ConfigError("Cambia el agente y el nombre desde el panel")
                         old=draft.texts["experiment"]
@@ -358,7 +368,7 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
         card["numbers"]=[]
         draft=card["draft"]
         with body:
-            heading("layers","INGREDIENTES")
+            heading("layers","COMPONENTES")
             with ui.element("div").classes("recipe-ingredients"):
                 for key,(label,icon,route) in INGREDIENTS.items():
                     with ui.column().classes("recipe-ingredient") as tile:
@@ -446,7 +456,7 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
                         with ui.menu() as menu:
                             ui.menu_item("Duplicar",on_click=lambda:duplicate(card))
                             ui.menu_item("Editar YAML",on_click=lambda:yaml_dialog(card))
-                            ui.menu_item("Recargar ingredientes",on_click=lambda:reload_ingredients(card))
+                            ui.menu_item("Recargar componentes",on_click=lambda:reload_ingredients(card))
                             ui.menu_item("Eliminar experimento",on_click=lambda:close(card,delete=True))
                     ui.button(icon="close",on_click=lambda:close(card)).props("flat dense round size=sm").tooltip("Cerrar receta")
                 with ui.card().classes("studio-panel recipe-body w-full") as body:
