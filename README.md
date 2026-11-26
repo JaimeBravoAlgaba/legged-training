@@ -786,3 +786,19 @@ are tagged by comparison ID in the run's evaluations directory. The worker stops
 at the first failed evaluation and keeps completed results. Interactive play
 remains in Simulation; resume, export, fine-tune and snapshot actions are in
 context menus.
+
+### Robot 3D preview (Studio)
+Run `bash scripts/studio/bootstrap.sh` once after upgrading, then
+`bash scripts/studio/start.sh`. Bootstrap installs Xacro and pinned Three.js
+(0.164.1) and URDF Loader (0.12.6) into the local Studio cache. Internet is
+needed only for installation; viewing uses local browser WebGL, not Isaac.
+The Robots page resolves the saved URDF or canonical Xacro via LEGGED_SRC
+(default: ../legged_ws/src). Soberano's original DAE files belong in
+legged-robot-description-cpp/robots/soberano/meshes. Missing meshes use
+available collision primitives and are reported in the viewer. Visual,
+collision and overlay views are independent of the training visual_mode.
+For URDF packages outside the canonical Xacro package convention, define
+`mesh_packages: {package_name: relative/package/path}` in the robot YAML.
+Optional `preview_joint_angles` maps explicit joint names to initial positions
+for robots not using the hip/thigh/calf naming convention. No robot commands,
+posture editing or physics simulation are performed.

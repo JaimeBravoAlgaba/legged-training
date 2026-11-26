@@ -35,6 +35,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m legged_training.studio.main --help
+          export LEGGED_SRC="$PWD/.studio/test-sources"
           python -m legged_training.studio.main --host 127.0.0.1 --port 8765 > /tmp/studio.log 2>&1 &
           PID=$!
           trap 'kill "$PID" 2>/dev/null || true' EXIT
@@ -51,8 +52,8 @@ jobs:
               exit 1
             fi
           done
-          python tests/studio_browser.py || { cat /tmp/studio.log; exit 1; }
           python tests/studio_robot_viewer_browser.py || { cat /tmp/studio.log; exit 1; }
+          python tests/studio_browser.py || { cat /tmp/studio.log; exit 1; }
           python tests/studio_experiments_browser.py || { cat /tmp/studio.log; exit 1; }
       - name: Inspect CLI list
         run: legged-train list

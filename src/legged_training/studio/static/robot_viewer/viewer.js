@@ -12,7 +12,7 @@ const warningList=document.getElementById("warning-list");
 const name=new URLSearchParams(location.search).get("robot");
 let renderer, controls, scene, camera, grid, axes, visual, collision, generation=0, controller;
 let mode="visual", center=new THREE.Vector3(), radius=1, frame=0, disposed=false;
-let modelWarnings=[], resources=new Set(), meshCache=new Map(), fitBox=null;
+let resources=new Set();
 
 function state(value,text=""){
     status.dataset.state=value; status.textContent=text;
@@ -49,7 +49,7 @@ function release(objects){
 }
 function clearModels(){
     if(visual)scene.remove(visual);if(collision)scene.remove(collision);
-    release([visual,collision,...resources]);visual=collision=null;resources.clear();meshCache.clear();
+    release([visual,collision,...resources]);visual=collision=null;resources.clear();
 }
 function selectMode(next){
     mode=next;
@@ -86,7 +86,6 @@ function fit(){
     const box=new THREE.Box3();
     for(const model of [visual,collision])if(model){model.updateMatrixWorld(true);box.union(new THREE.Box3().setFromObject(model));}
     if(box.isEmpty())throw Error("La descripción no contiene geometrías renderizables");
-    fitBox=box;
     box.getCenter(center);radius=Math.max(.08,box.getSize(new THREE.Vector3()).length()/2);
     grid.position.z=box.min.z;grid.scale.setScalar(Math.max(.25,radius*4));
     axes.position.set(box.min.x-radius*.15,box.min.y-radius*.15,box.min.z);
@@ -98,7 +97,7 @@ function allowedURL(url,assetBase){
     const resolved=new URL(url,location.origin);
     const root=new URL(assetBase,location.origin);
     if(resolved.origin!==root.origin||!resolved.pathname.startsWith(root.pathname)){
-        throw Error("Recurso externo bloqueado: "+url);
+        return "/robot-preview/blocked-resource";
     }
     return resolved.href;
 }
@@ -151,18 +150,23 @@ async function load(){
         v=await parseModel(info.visual,info,cache,objects,errors);
         c=await parseModel(info.collisions,info,cache,objects,errors);
         if(id!==generation||disposed){release([v,c,...objects]);return;}
-        visual=v;collision=c;resources=objects;meshCache=cache;
+        visual=v;collision=c;resources=objects;
         collision.traverse(n=>{
-            if(n.isMesh)n.material=new THREE.MeshStandardMaterial({color:0x70a5cf,roughness:.8,side:THREE.DoubleSide});
+            if(n.isMesh){
+                const old=n.material;
+                resources.add(new THREE.Mesh(n.geometry,old));
+                n.material=new THREE.MeshStandardMaterial({color:0x70a5cf,roughness:.8,side:THREE.DoubleSide});
+            }
         });
         scene.add(visual,collision);fit();selectMode(mode);
-        modelWarnings=[...info.warnings,...info.missing.map(x=>"Recurso ausente: "+x),...errors];
-        warnings(modelWarnings);
+        warnings([...info.warnings,...info.missing.map(x=>"Recurso ausente: "+x),...errors]);
         metadata.textContent=info.name+" · "+Object.keys(info.joints).length+" articulaciones"+(info.mass===null?"":" · "+info.mass.toFixed(2)+" kg");
         state("ready");render();
     }catch(err){
         if(id!==generation||disposed){release([v,c,...objects]);return;}
-        release([v,c,...objects]);state("error",err.message);metadata.textContent="Modelo no disponible";
+        if(visual===v||collision===c)clearModels();
+        else release([v,c,...objects]);
+        state("error",err.message);metadata.textContent="Modelo no disponible";
     }
 }
 function init(){

@@ -78,7 +78,7 @@ class PreviewService:
         if not isinstance(spec, dict):
             raise ValueError("El YAML del robot debe ser un mapa")
         repo_name = spec.get("description_repo", "")
-        if not SAFE.fullmatch(repo_name) or repo_name in {".", ".."}:
+        if not isinstance(repo_name, str) or not SAFE.fullmatch(repo_name) or repo_name in {".", ".."}:
             raise ValueError("description_repo inválido")
         repo = relative(self.sources, repo_name)
         if not repo.is_dir():
@@ -109,6 +109,7 @@ class PreviewService:
         if tree.tag != "robot":
             raise ValueError("Descripción URDF inválida")
         warnings, missing, assets = [], set(), {}
+        inspected = set()
         joints = initial_positions(tree, spec, warnings)
         masses = [float(m.get("value")) for m in tree.findall("./link/inertial/mass")]
         mass = sum(masses) if masses else None
@@ -125,7 +126,10 @@ class PreviewService:
                 parsed = urlsplit(uri)
                 if parsed.scheme or parsed.netloc or parsed.query or parsed.fragment:
                     raise ValueError("Solo se permiten recursos locales relativos")
-                result = relative(directory, unquote(parsed.path))
+                path = Path(unquote(parsed.path))
+                if path.is_absolute():
+                    raise ValueError("Ruta absoluta no permitida")
+                result = inside(repo, directory / path)
             return inside(repo, result)
 
         def register(path, extensions):
@@ -137,6 +141,9 @@ class PreviewService:
             return "package://preview/" + quote(key, safe="/")
 
         def dependencies(path):
+            if path in inspected:
+                return
+            inspected.add(path)
             refs = []
             if path.suffix.lower() == ".dae":
                 try:
@@ -206,13 +213,14 @@ class PreviewService:
             for element in list(link.findall("collision")):
                 link.remove(element)
         for model in (visual, collisions):
-            for texture in model.findall(".//texture"):
-                uri = texture.get("filename", "")
-                try:
-                    texture.set("filename", register(resolve(uri, base), TEXTURES))
-                except (ValueError, OSError):
-                    missing.add(uri)
-                    texture.attrib.pop("filename", None)
+            for material in model.findall(".//material"):
+                for texture in list(material.findall("texture")):
+                    uri = texture.get("filename", "")
+                    try:
+                        texture.set("filename", register(resolve(uri, base), TEXTURES))
+                    except (ValueError, OSError):
+                        missing.add(uri)
+                        material.remove(texture)
 
         # Content identity changes with YAML, expanded URDF or resource mtimes.
         payload = {"name": str(spec.get("name", name)), "joints": joints, "mass": mass,
