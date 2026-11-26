@@ -22,7 +22,7 @@ NAV = [
 ]
 
 
-def shell(active: str, title: str, subtitle: str = ""):
+def shell(active: str, title: str, subtitle: str = "", *, page_actions: bool = False):
     ui.dark_mode().enable()
     ui.colors(primary="#5471ef", secondary="#7166cd", positive="#40c39b",
               warning="#d8a453", negative="#e06b78")
@@ -92,6 +92,14 @@ def shell(active: str, title: str, subtitle: str = ""):
     with ui.footer().classes("studio-footer items-center justify-between"):
         ui.label("STUDIO  ·  LOCAL WORKSPACE")
         ui.label("YAML SOURCE OF TRUTH    ·    ISAAC SIM RUNS EXTERNALLY")
+    if page_actions:
+        with ui.row().classes("studio-main studio-page-heading items-center justify-between"):
+            with ui.column().classes("gap-0 studio-heading-copy"):
+                ui.label(title).classes("studio-page-title")
+                if subtitle:
+                    ui.label(subtitle).classes("studio-muted text-body2")
+            actions = ui.row().classes("studio-page-actions items-center justify-end gap-2")
+        return actions
     with ui.column().classes("studio-main"):
         ui.label(title).classes("studio-page-title")
         if subtitle:

@@ -9,6 +9,8 @@ from tensorboard.compat.proto.event_pb2 import Event
 from tensorboard.compat.proto.summary_pb2 import Summary
 from tensorboard.summary.writer.event_file_writer import EventFileWriter
 from legged_training.settings import ROOT
+from legged_training.studio.jobs import JobService
+from datetime import datetime, timezone
 
 run = ROOT / "outputs" / "studio_browser_test"
 run.mkdir(parents=True, exist_ok=True)
@@ -29,6 +31,16 @@ for i in range(3):
         Summary.Value(tag="Loss/value_function", simple_value=i*.2),
         Summary.Value(tag="Loss/surrogate", simple_value=i*.3)])))
 writer.close()
+# A finished managed training run exposes real progress data without Isaac.
+jobs = JobService()
+identity = "studio-browser-progress"
+folder = jobs.folder / identity
+folder.mkdir(exist_ok=True)
+(folder / "run.json").write_text(json.dumps({"run":str(run),"iterations":10,"start_iteration":0}))
+(folder / "exit.json").write_text(json.dumps({"returncode":0,"cancelled":True}))
+with jobs._connection() as conn:
+    conn.execute("INSERT OR REPLACE INTO jobs (id,kind,created,name,status,folder,argv,worker_pid) VALUES (?,?,?,?,?,?,?,?)",
+                 (identity,"train",datetime.now(timezone.utc).isoformat(),"Browser test","cancelled",str(folder),"[]",0))
 
 with sync_playwright() as p:
     browser = p.chromium.launch()
@@ -39,6 +51,17 @@ with sync_playwright() as p:
     expect(page.locator(".studio-dock-panel")).to_have_count(4)
     expect(page.locator(".studio-dock-split")).to_have_count(3, timeout=20000)
     expect(page.get_by_text("5 métricas disponibles").first).to_be_visible(timeout=20000)
+    expect(page.locator(".studio-page-actions").get_by_role("button",name="Exportar CSV completo")).to_be_visible()
+    expect(page.locator(".studio-run-iterations")).to_have_text("3 / 10 iteraciones",timeout=20000)
+    expect(page.locator(".studio-run-percent")).to_have_text("30.0%")
+    track=page.locator(".studio-run-progress-track")
+    assert track.bounding_box()["width"]>=230
+    assert track.bounding_box()["height"]>=8
+    assert page.locator(".studio-run-status").bounding_box()["height"]>=70
+    title_box=page.locator(".studio-page-title").bounding_box()
+    actions_box=page.locator(".studio-page-actions").bounding_box()
+    assert actions_box["x"]>title_box["x"] and abs(actions_box["y"]-title_box["y"])<45
+    assert track.bounding_box()["y"]+track.bounding_box()["height"] < page.locator(".studio-dock").bounding_box()["y"]
     metrics = page.locator('[data-dock-key="metrics"]')
     terminal = page.locator('[data-dock-key="console"]')
     assert terminal.bounding_box()["x"] > metrics.bounding_box()["x"]

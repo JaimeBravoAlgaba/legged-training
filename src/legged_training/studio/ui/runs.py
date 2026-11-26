@@ -21,7 +21,7 @@ from legged_training.studio.ui.layout import shell, notify_error
 
 @ui.page("/runs")
 def runs(job: str = "", run: str = ""):
-    shell("/runs", "Ejecuciones", "Monitorización, resultados, checkpoints y comparación.")
+    actions = shell("/runs", "Ejecuciones", "Monitorización, resultados, checkpoints y comparación.", page_actions=True)
     jobs = JobService()
     records = {}
     saved = {}
@@ -32,42 +32,78 @@ def runs(job: str = "", run: str = ""):
     metric_panels = {}
     install_dock()
     install_chart_layout()
-    ui.add_head_html("<style>.studio-main{padding:8px 0 0!important;gap:2px!important}.studio-main .studio-page-title{font-size:18px}.nicegui-content:has(.studio-dock){padding:8px!important;gap:8px!important}</style>")
-    with ui.row().classes("w-full items-center gap-2"):
+    ui.add_head_html("""
+<style>
+.studio-main.studio-page-heading{padding:8px 0 4px!important;gap:8px 16px!important;flex-wrap:wrap}
+.studio-main .studio-page-title{font-size:18px}
+.nicegui-content:has(.studio-dock){padding:8px!important;gap:8px!important}
+.studio-heading-copy{min-width:0;flex:1 1 245px}
+.studio-page-actions{flex:0 1 auto;max-width:100%;flex-wrap:wrap}
+.studio-run-status{
+ display:grid;grid-template-columns:minmax(210px,1fr) minmax(230px,1.3fr) minmax(190px,.85fr);
+ align-items:center;gap:10px 20px;min-height:70px;width:100%;box-sizing:border-box;
+ padding:10px 14px;background:#181f2a;border:1px solid #303947;border-radius:8px
+}
+.studio-run-status>*{min-width:0;max-width:100%}
+.studio-run-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
+.studio-run-identity .q-badge,.studio-run-identity .q-btn{flex-shrink:0}
+.studio-run-progress{min-width:0;width:100%;gap:5px}
+.studio-run-progress-track{width:100%;height:8px!important;flex-shrink:0;border-radius:5px;overflow:hidden}
+.studio-run-percent{font-variant-numeric:tabular-nums;font-weight:600;color:#c2ceff}
+.studio-run-machine{font-variant-numeric:tabular-nums;white-space:normal;overflow-wrap:anywhere;text-align:right;line-height:1.45}
+.studio-run-telemetry{align-items:flex-end;justify-content:center}
+@media(max-width:1200px){
+ .studio-run-status{grid-template-columns:minmax(190px,1fr) minmax(230px,1.3fr)}
+ .studio-run-telemetry{grid-column:1/-1;flex-direction:row;align-items:center;justify-content:space-between}
+ .studio-run-machine{text-align:left}
+}
+@media(max-width:700px){
+ .studio-run-status{grid-template-columns:minmax(0,1fr)}
+ .studio-run-telemetry{grid-column:auto;flex-wrap:wrap}
+ .studio-page-actions{justify-content:flex-start!important}
+}
+</style>
+""")
+    with actions:
         ui.button("Añadir panel de métricas", icon="add_chart", on_click=lambda: add_metrics()).props("outline dense")
         ui.button("Exportar CSV completo", icon="download", on_click=lambda: export_csv()).props("outline dense")
         ui.button("Comparar YAML", icon="compare_arrows", on_click=lambda: config_diff()).props("flat dense")
-        ui.button("Restablecer distribución", icon="dashboard_customize", on_click=lambda: ui.run_javascript("window.leggedDock.reset()")).props("flat dense")
-        ui.label("Arrastra las cabeceras hacia un borde para dividir; arrastra los separadores para ajustar.").classes("studio-muted text-caption")
+        ui.button("Restablecer distribución", icon="dashboard_customize", on_click=lambda: ui.run_javascript("window.leggedDock.reset()")).props("flat dense").tooltip("Arrastra las cabeceras para mover paneles y los separadores para redimensionarlos")
 
-    # Fixed identity/status strip; only the workspace below is dockable.
-    with ui.row().classes("w-full items-center gap-2").style(
-            "background:#181f2a;border:1px solid #303947;border-radius:7px;padding:5px 10px;min-height:38px"):
-        title = ui.label("Selecciona una ejecución").classes("text-weight-medium text-body2").style(
-            "max-width:min(45vw,520px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap")
-        rename_button = ui.button(icon="edit", on_click=lambda: rename_dialog()).props("flat dense round size=sm")
-        rename_button.classes("studio-run-rename").tooltip("Renombrar ejecución")
-        rename_button.set_visibility(False)
-        status_badge = ui.badge("Sin selección", color="grey-8").props("rounded").classes("text-caption")
-        summary = ui.label("").classes("studio-muted text-caption")
-        progress = ui.linear_progress(value=0).style("width:clamp(65px,10vw,150px);height:5px")
-        progress.set_visibility(False)
-        ui.space()
-        machine = ui.label("").classes("studio-muted text-caption").style("white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:32vw")
-        with ui.dialog() as confirmation, ui.card():
-            ui.label("¿Solicitar el cierre de Isaac y su grupo de procesos? Los checkpoints ya guardados se conservan.")
-            def stop():
-                try:
-                    item = current["item"]
-                    if item:
-                        jobs.stop(item["id"])
-                    confirmation.close()
-                except Exception as exc:
-                    notify_error(exc)
-            ui.button("Cancelar", on_click=confirmation.close).props("flat")
-            ui.button("Detener", color="negative", on_click=stop)
-        stop_button = ui.button("Detener", icon="stop", color="negative", on_click=confirmation.open).props("outline dense size=sm")
-        stop_button.set_visibility(False)
+    # Fixed identity/status strip; progress has its own readable track.
+    with ui.element("div").classes("studio-run-status"):
+        with ui.column().classes("studio-run-identity gap-1"):
+            with ui.row().classes("w-full items-center no-wrap gap-1"):
+                title = ui.label("Selecciona una ejecución").classes("studio-run-title text-weight-medium text-body2")
+                rename_button = ui.button(icon="edit", on_click=lambda: rename_dialog()).props("flat dense round size=sm")
+                rename_button.classes("studio-run-rename").tooltip("Renombrar ejecución")
+                rename_button.set_visibility(False)
+                status_badge = ui.badge("Sin selección", color="grey-8").props("rounded").classes("text-caption")
+            summary = ui.label("").classes("studio-muted text-caption")
+        with ui.column().classes("studio-run-progress"):
+            with ui.row().classes("w-full items-center justify-between no-wrap gap-2"):
+                progress_label = ui.label("Sin datos de progreso").classes("studio-muted text-caption studio-run-iterations")
+                percentage = ui.label("").classes("studio-run-percent text-caption")
+            progress = ui.linear_progress(value=0, show_value=False).props("rounded size=8px").classes("studio-run-progress-track")
+            progress.set_visibility(False)
+        with ui.column().classes("studio-run-telemetry gap-1"):
+            machine = ui.label("").classes("studio-muted text-caption studio-run-machine")
+            with ui.row().classes("items-center gap-2"):
+                timing = ui.label("").classes("studio-muted text-caption")
+                with ui.dialog() as confirmation, ui.card():
+                    ui.label("¿Solicitar el cierre de Isaac y su grupo de procesos? Los checkpoints ya guardados se conservan.")
+                    def stop():
+                        try:
+                            item = current["item"]
+                            if item:
+                                jobs.stop(item["id"])
+                            confirmation.close()
+                        except Exception as exc:
+                            notify_error(exc)
+                    ui.button("Cancelar", on_click=confirmation.close).props("flat")
+                    ui.button("Detener", color="negative", on_click=stop)
+                stop_button = ui.button("Detener", icon="stop", color="negative", on_click=confirmation.open).props("outline dense size=sm")
+                stop_button.set_visibility(False)
 
     with ui.element("div").classes("studio-dock") as grid:
         ui.element("div").classes("studio-dock-layer")
@@ -693,17 +729,21 @@ def runs(job: str = "", run: str = ""):
             total = training.get("iterations")
             start = training.get("start_iteration", 0)
             progress.set_visibility(bool(total and latest is not None))
+            progress_label.text = "Sin datos de progreso"
+            percentage.text = ""
+            timing.text = ""
+            reward = primary.get("Train/mean_reward", [])
+            if reward:
+                summary.text = " · ".join(filter(None, (summary.text, f"Reward {reward[-1][2]:.4f}")))
             if total and latest is not None:
                 done = max(0, min(total, latest-start+1))
                 progress.value = done / total
-                summary.text += f" · {done}/{total} iteraciones"
-                reward = primary.get("Train/mean_reward", [])
-                if reward:
-                    summary.text += f" · reward {reward[-1][2]:.4f}"
+                progress_label.text = f"{done:,} / {total:,} iteraciones"
+                percentage.text = f"{100*done/total:.1f}%"
                 if item and done > 0 and item["status"] in {"running", "starting", "stopping", "closing"}:
                     elapsed = max(0, (datetime.now(timezone.utc)-datetime.fromisoformat(item["created"])).total_seconds())
                     remaining = elapsed * (total-done) / done
-                    summary.text += f" · {elapsed/60:.1f} min · ETA {remaining/60:.1f} min"
+                    timing.text = f"{elapsed/60:.1f} min · ETA {remaining/60:.1f} min"
             machine.text = " · ".join(f"{key}: {value}" for key,value in (await asyncio.to_thread(hardware)).items())
         except Exception as exc:
             for panel in metric_panels.values():
