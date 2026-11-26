@@ -36,11 +36,10 @@ with sync_playwright() as p:
         const body=document.querySelector('.recipe-body');
         return body.scrollHeight>body.clientHeight+20 && getComputedStyle(body).overflowY==='auto';
     }""")
-    body.evaluate("(e) => e.scrollTop=e.scrollHeight")
-    assert body.evaluate("(e) => e.scrollTop")>0
-    assert body.evaluate("""e => {
-        const last=e.querySelector('.recipe-advanced').getBoundingClientRect();
-        return last.bottom<=e.getBoundingClientRect().bottom+2;
+    page.wait_for_function("""() => {
+        const e=document.querySelector(".recipe-body");
+        e.scrollTop=e.scrollHeight;
+        return e.scrollTop>0 && e.querySelector(".recipe-advanced").getBoundingClientRect().bottom<=e.getBoundingClientRect().bottom+2;
     }""")
     expect(first.get_by_role("button",name="Entrenar",exact=True)).to_be_in_viewport()
     expect(first.locator(".recipe-name input")).to_be_in_viewport()
@@ -75,6 +74,10 @@ with sync_playwright() as p:
         expect(second.get_by_text("Guardado",exact=True)).to_be_visible(timeout=15000)
         assert file.exists()
         assert "num_envs: 64" in file.read_text()
+        page.wait_for_function("""name => {
+            const items=JSON.parse(localStorage.getItem("legged-studio-open-recipes-v1")||"[]");
+            return items.length===2 && items.some(item=>item.name===name);
+        }""",arg=test_name)
         page.reload()
         expect(panels).to_have_count(2,timeout=15000)
         expect(panels.nth(1).locator(".recipe-name input")).to_have_value(test_name)

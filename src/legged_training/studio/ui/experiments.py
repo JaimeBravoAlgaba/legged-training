@@ -122,9 +122,14 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
         saved=[{"id":key,"name":card["saved"]} for key,card in cards.items() if card["saved"]]
         ui.run_javascript(f"localStorage.setItem({json.dumps(storage)},{json.dumps(json.dumps(saved))});")
         flag=any(dirty(card) for card in cards.values())
-        ui.run_javascript("window.studioExperimentDirty="+("true" if flag else "false")+";"
+        ui.run_javascript("window.studioRecipeStorageKey="+json.dumps(storage)+";"
+            "window.studioExperimentDirty="+("true" if flag else "false")+";"
             "if(!window.studioExperimentGuard){window.studioExperimentGuard=true;"
-            "window.addEventListener('beforeunload',e=>{if(window.studioExperimentDirty){e.preventDefault();e.returnValue='';}});}")
+            "window.addEventListener('beforeunload',e=>{"
+            "const cards=[...document.querySelectorAll('.recipe-panel[data-recipe-saved]')];"
+            "const saved=cards.filter(el=>el.dataset.recipeSaved).map(el=>({id:el.dataset.dockKey,name:el.dataset.recipeSaved}));"
+            "if(document.querySelector('.studio-dock'))localStorage.setItem(window.studioRecipeStorageKey,JSON.stringify(saved));"
+            "if(window.studioExperimentDirty){e.preventDefault();e.returnValue='';}});}")
 
     def update_comparison():
         if not cards:return
@@ -143,6 +148,7 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
 
     def update(card):
         changed=dirty(card)
+        card["panel"].props(f'data-recipe-saved="{card["saved"] or ""}"')
         card["status"].text="Sin guardar" if changed else "Guardado"
         card["status"].props("color=orange-8" if changed else "color=grey-8")
         card["error"].text=""
@@ -471,7 +477,8 @@ def experiments(experiment: str = "", from_run: str = "", checkpoint: str = "lat
         cards[identity]=card
         card["name"].on_value_change(lambda _:update(card))
         render_body(card);update(card)
-        ui.run_javascript("window.leggedDock.apply()")
+        if not state["restoring"]:
+            ui.run_javascript("window.leggedDock.apply()")
         return card
 
     with ui.row().classes("w-full items-center gap-2"):
