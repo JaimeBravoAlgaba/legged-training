@@ -1,6 +1,7 @@
 """Offline preview resolution and asset confinement checks."""
 import json
 import tempfile
+import shutil
 import unittest
 from pathlib import Path
 from xml.etree import ElementTree as ET
@@ -72,6 +73,24 @@ class PreviewTest(unittest.TestCase):
         self.write()
         with self.assertRaises(ValueError):
             self.service.prepare("fixture")
+
+    @unittest.skipUnless(shutil.which("xacro"),"Xacro executable not installed")
+    def test_canonical_xacro(self):
+        # The real Xacro helper expects a quadruped with 12 actuated joints.
+        directory=self.repo/"xacro"
+        directory.mkdir()
+        body=['<robot name="fixture" xmlns:xacro="http://www.ros.org/wiki/xacro">','<link name="base"/>']
+        for i in range(12):
+            body.append(f'<link name="link{i}"><visual><geometry><box size=".1 .1 .1"/></geometry></visual></link>')
+            parent="base" if i==0 else f"link{i-1}"
+            body.append(f'<joint name="joint{i}" type="revolute"><parent link="{parent}"/><child link="link{i}"/><axis xyz="0 1 0"/><limit lower="-2" upper="2" effort="1" velocity="1"/></joint>')
+        body.append("</robot>")
+        (directory/"robot.xacro").write_text("".join(body))
+        self.spec.update(xacro="xacro/robot.xacro",xacro_package="fixture",preview_joint_angles={"joint0":.7})
+        self.write()
+        data=self.service.prepare("fixture")
+        self.assertEqual(len(data["joints"]),12)
+        self.assertEqual(data["joints"]["joint0"],.7)
 
     def test_relative_mesh_and_revision(self):
         urdf=self.repo/"urdf"/"robot.urdf"

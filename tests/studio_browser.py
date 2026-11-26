@@ -151,7 +151,7 @@ with sync_playwright() as p:
     page.locator(".studio-run-rename").click()
     page.get_by_label("Nombre", exact=True).fill("Prueba residual q y dq")
     page.get_by_role("button", name="Guardar nombre", exact=True).click()
-    expect(page.locator(".studio-run-chooser")).to_contain_text("Prueba residual q y dq")
+    expect(page.locator(".studio-run-chooser input")).to_have_value("Prueba residual q y dq")
     expect(page.locator('[data-dock-key="history"]')).to_have_count(0)
     expect(page.locator(".studio-run-chooser")).to_be_visible()
     expect(page.get_by_role("button",name="Simular checkpoint",exact=True)).to_have_count(0)

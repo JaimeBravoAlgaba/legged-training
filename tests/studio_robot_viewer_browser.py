@@ -10,7 +10,7 @@ sources=EnvironmentService().cpp_sources()
 repo=sources/"studio-viewer-fixture"
 repo.mkdir(parents=True,exist_ok=False)
 configs=ROOT/"configs"/"robots"
-names=("viewer_fixture","viewer_missing")
+names=("viewer_fixture","viewer_missing","viewer_mesh")
 urdf="""<robot name="viewer">
 <link name="base"><inertial><mass value="2"/><origin xyz="0 0 0"/><inertia ixx=".1" ixy="0" ixz="0" iyy=".1" iyz="0" izz=".1"/></inertial>
 <visual><geometry><box size=".4 .2 .1"/></geometry><material name="blue"><color rgba=".2 .4 .8 1"/></material></visual>
@@ -20,7 +20,19 @@ urdf="""<robot name="viewer">
 try:
     (repo/"robot.urdf").write_text(urdf)
     (repo/"missing.urdf").write_text(urdf.replace('<box size=".4 .2 .1"/>','<mesh filename="missing.dae"/>'))
-    for name,filename in zip(names,("robot.urdf","missing.urdf")):
+    (repo/"mesh.urdf").write_text(urdf.replace('<box size=".4 .2 .1"/>','<mesh filename="body.dae"/>'))
+    (repo/"body.dae").write_text("""<?xml version="1.0" encoding="utf-8"?>
+<COLLADA xmlns="http://www.collada.org/2005/11/COLLADASchema" version="1.4.1">
+<asset><unit meter="1" name="meter"/><up_axis>Z_UP</up_axis></asset>
+<library_geometries><geometry id="triangle"><mesh>
+<source id="positions"><float_array id="positions-array" count="9">0 0 0 .2 0 0 0 .2 0</float_array>
+<technique_common><accessor source="#positions-array" count="3" stride="3"><param name="X" type="float"/><param name="Y" type="float"/><param name="Z" type="float"/></accessor></technique_common></source>
+<vertices id="vertices"><input semantic="POSITION" source="#positions"/></vertices>
+<triangles count="1"><input semantic="VERTEX" source="#vertices" offset="0"/><p>0 1 2</p></triangles>
+</mesh></geometry></library_geometries>
+<library_visual_scenes><visual_scene id="Scene"><node id="Triangle"><instance_geometry url="#triangle"/></node></visual_scene></library_visual_scenes>
+<scene><instance_visual_scene url="#Scene"/></scene></COLLADA>""")
+    for name,filename in zip(names,("robot.urdf","missing.urdf","mesh.urdf")):
         (configs/(name+".yaml")).write_text(json.dumps({"name":name,"description_repo":repo.name,
             "urdf":filename,"initial_joint_angles":{"thigh":.6}}))
     with sync_playwright() as p:
@@ -46,6 +58,11 @@ try:
         expect(frame.locator("#warnings")).to_be_visible()
         frame.locator("#warnings summary").click()
         expect(frame.locator("#warning-list")).to_contain_text("missing.dae")
+        with page.expect_response(lambda response:"/body.dae" in response.url and response.status==200):
+            page.get_by_role("button",name="viewer_mesh.yaml",exact=True).click()
+        expect(frame.locator("#status")).to_have_attribute("data-state","ready",timeout=30000)
+        expect(frame.locator("#metadata")).to_contain_text("viewer_mesh")
+        expect(frame.locator("#warnings")).to_be_hidden()
         page.set_viewport_size({"width":1000,"height":800})
         expect(frame.locator("canvas")).to_be_visible()
         assert not errors,errors
