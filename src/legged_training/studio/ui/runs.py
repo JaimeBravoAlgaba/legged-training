@@ -30,6 +30,8 @@ def runs(job: str = "", run: str = ""):
     current = {"run": None, "series": {}, "item": None, "result_signature": None}
     busy = False
     metric_panels = {}
+    checkpoint_state = {"run": None, "sizes": {}, "selected": set(), "boxes": {}}
+    batch_state = {"item": None}
     install_dock()
     install_chart_layout()
     ui.add_head_html("""
@@ -45,7 +47,14 @@ def runs(job: str = "", run: str = ""):
  padding:10px 14px;background:#181f2a;border:1px solid #303947;border-radius:8px
 }
 .studio-run-status>*{min-width:0;max-width:100%}
-.studio-run-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:0 1 auto}
+.studio-run-chooser{min-width:0;flex:1 1 0}
+.studio-run-chooser .q-field__native{font-size:13px;overflow:hidden;white-space:nowrap}
+.studio-checkpoint-row{border-bottom:1px solid #303947;min-height:35px;flex-shrink:0}
+.studio-checkpoint-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}
+.studio-checkpoints-card{gap:8px!important;flex-wrap:nowrap!important}
+.studio-checkpoints-card>*{flex-shrink:0;max-width:100%}
+.studio-checkpoint-list{max-height:55%;min-height:80px;overflow:auto;flex-shrink:1!important;flex-wrap:nowrap!important}
+.studio-checkpoint-size{font-size:11px;white-space:nowrap}
 .studio-run-identity .q-badge,.studio-run-identity .q-btn{flex-shrink:0}
 .studio-run-progress{min-width:0;width:100%;gap:5px}
 .studio-run-progress-track{width:100%;height:8px!important;flex-shrink:0;border-radius:5px;overflow:hidden}
@@ -67,6 +76,11 @@ def runs(job: str = "", run: str = ""):
     with actions:
         ui.button("Añadir panel de métricas", icon="add_chart", on_click=lambda: add_metrics()).props("outline dense")
         ui.button("Exportar CSV completo", icon="download", on_click=lambda: export_csv()).props("outline dense")
+        ui.button("Comparar runs",icon="compare",on_click=lambda:comparison_dialog.open()).props("outline dense")
+        with ui.dialog() as comparison_dialog,ui.card().classes("w-full").style("max-width:600px"):
+            ui.label("Comparar métricas entre ejecuciones").classes("text-h6")
+            comparisons=ui.select({},multiple=True,label="Comparar runs").props("outlined dense use-input use-chips").classes("w-full")
+            ui.button("Cerrar",on_click=comparison_dialog.close).props("flat")
         ui.button("Comparar YAML", icon="compare_arrows", on_click=lambda: config_diff()).props("flat dense")
         ui.button("Restablecer distribución", icon="dashboard_customize", on_click=lambda: ui.run_javascript("window.leggedDock.reset()")).props("flat dense").tooltip("Arrastra las cabeceras para mover paneles y los separadores para redimensionarlos")
 
@@ -74,10 +88,17 @@ def runs(job: str = "", run: str = ""):
     with ui.element("div").classes("studio-run-status"):
         with ui.column().classes("studio-run-identity gap-1"):
             with ui.row().classes("w-full items-center no-wrap gap-1"):
-                title = ui.label("Selecciona una ejecución").classes("studio-run-title text-weight-medium text-body2")
+                chooser = ui.select({},label="Ejecución").props("outlined dense use-input hide-bottom-space").classes("studio-run-chooser")
                 rename_button = ui.button(icon="edit", on_click=lambda: rename_dialog()).props("flat dense round size=sm")
                 rename_button.classes("studio-run-rename").tooltip("Renombrar ejecución")
                 rename_button.set_visibility(False)
+                with ui.button(icon="more_vert").props("flat dense round size=sm").classes("studio-run-menu") as run_menu:
+                    with ui.menu():
+                        ui.menu_item("Configuración efectiva",on_click=lambda:snapshot_dialog())
+                        ui.menu_item("Reanudar PPO",on_click=lambda:resume_dialog())
+                        ui.menu_item("Crear experimento desde run",on_click=lambda:import_dialog(False))
+                        ui.menu_item("Eliminar ejecución",on_click=lambda:delete_run_dialog())
+                run_menu.set_visibility(False)
                 status_badge = ui.badge("Sin selección", color="grey-8").props("rounded").classes("text-caption")
             summary = ui.label("").classes("studio-muted text-caption")
         with ui.column().classes("studio-run-progress"):
@@ -94,7 +115,7 @@ def runs(job: str = "", run: str = ""):
                     ui.label("¿Solicitar el cierre de Isaac y su grupo de procesos? Los checkpoints ya guardados se conservan.")
                     def stop():
                         try:
-                            item = current["item"]
+                            item = batch_state["item"] if batch_state["item"] and batch_state["item"]["status"] in ACTIVE else current["item"]
                             if item:
                                 jobs.stop(item["id"])
                             confirmation.close()
@@ -107,11 +128,6 @@ def runs(job: str = "", run: str = ""):
 
     with ui.element("div").classes("studio-dock") as grid:
         ui.element("div").classes("studio-dock-layer")
-        with dock_panel("history", "Historial"), ui.card().classes("studio-panel w-full"):
-            query = ui.input("Buscar").props("outlined dense clearable").classes("w-full")
-            chooser = ui.select({}, label="Ejecución").props("outlined dense").classes("w-full")
-            comparisons = ui.select([], multiple=True, label="Comparar runs").props("outlined dense use-chips").classes("w-full")
-            ui.button("Actualizar historial", icon="refresh", on_click=lambda: refresh_history()).props("flat")
         with dock_panel("console", "Consola de Isaac Lab"), ui.card().classes("studio-panel studio-dock-console-card w-full"):
             with ui.row().classes("w-full items-center"):
                 follow = ui.switch("Seguir salida", value=True)
@@ -145,55 +161,132 @@ def runs(job: str = "", run: str = ""):
                     dialog.on("hide", lambda: timer.deactivate())
                 dialog.open()
             ui.button("Ampliar consola", icon="open_in_full", on_click=expand_console).props("flat")
-        with dock_panel("results", "Resultados y checkpoints"), ui.card().classes("studio-panel w-full"):
-            result_box = ui.column().classes("w-full")
-            cp = ui.select(["latest"], value="latest", label="Checkpoint").props("outlined dense").classes("w-full")
+        with dock_panel("results", "Checkpoints"), ui.card().classes("studio-panel studio-checkpoints-card w-full"):
             checkpoint_info = ui.label("").classes("studio-muted text-caption")
-            manage_cp = ui.button("Gestionar checkpoints", icon="delete_outline", on_click=lambda: checkpoint_dialog()).props("outline dense").classes("w-full")
-            manage_cp.set_enabled(False)
-            iterations = ui.number("Iteraciones adicionales", value=100, min=1, max=1000000, format="%.0f").props("outlined dense")
-            def action(kind):
+            with ui.row().classes("w-full items-center gap-1"):
+                ui.button("Antiguos",on_click=lambda:select_checkpoints(True)).props("flat dense size=sm").tooltip("Seleccionar todos salvo el último")
+                ui.button("Limpiar",on_click=lambda:select_checkpoints(False)).props("flat dense size=sm")
+            checkpoint_list=ui.column().classes("studio-checkpoint-list w-full gap-0")
+            selection_info=ui.label("0 seleccionados").classes("studio-muted text-caption")
+            with ui.row().classes("w-full gap-1 items-center"):
+                evaluate_button=ui.button("Evaluar headless",icon="assessment",on_click=lambda:evaluate_dialog()).props("dense").classes("flex-1")
+                delete_button=ui.button(icon="delete_outline",color="negative",on_click=lambda:checkpoint_dialog()).props("outline dense").tooltip("Eliminar seleccionados")
+            evaluate_button.set_enabled(False)
+            delete_button.set_enabled(False)
+            ui.separator()
+            batch_label=ui.label("Sin comparaciones").classes("studio-muted text-caption")
+            batch_progress=ui.linear_progress(value=0,show_value=False).props("rounded size=6px").classes("w-full")
+            batch_progress.set_visibility(False)
+            ui.button("Resultados de evaluación",icon="table_chart",on_click=lambda:results_dialog()).props("flat dense").classes("w-full")
+
+    ACTIVE={"running","starting","stopping","closing"}
+
+    def launch_action(kind,path,checkpoint="latest",iterations=100):
+        try:
+            if not path or not checkpoints(path):
+                raise ValueError("No hay checkpoint PPO disponible")
+            identity=jobs.start(kind,run_path=path,name=f"{run_name(path)} · {kind}",checkpoint=checkpoint,iterations=iterations)
+            refresh_history()
+            ui.notify(f"{kind} iniciado",type="positive")
+        except Exception as exc:notify_error(exc)
+
+    def resume_dialog():
+        path=current["run"]
+        if not path:return
+        with ui.dialog() as dialog,ui.card():
+            ui.label("Reanudar desde el último checkpoint").classes("text-h6")
+            iterations=ui.number("Iteraciones adicionales",value=100,min=1,max=1000000,format="%.0f").props("outlined dense")
+            ui.button("Cancelar",on_click=dialog.close).props("flat")
+            ui.button("Reanudar",on_click=lambda:(dialog.close(),launch_action("resume",path,iterations=int(iterations.value or 100))))
+        dialog.open()
+
+    def snapshot_dialog():
+        path=current["run"]
+        if not path:return
+        try:
+            meta=json.loads((path/"experiment.json").read_text())
+            with ui.dialog() as dialog,ui.card().classes("w-full").style("max-width:900px"):
+                ui.label("Configuración efectiva · "+run_name(path)).classes("text-h6")
+                ui.code(json.dumps(meta,indent=2,ensure_ascii=False),language="json").classes("w-full").style("max-height:65vh;overflow:auto")
+                ui.button("Cerrar",on_click=dialog.close)
+            dialog.open()
+        except Exception as exc:notify_error(exc)
+
+    def evaluate_dialog():
+        path=current["run"]
+        chosen=[name for name in checkpoint_state["sizes"] if name in checkpoint_state["selected"]]
+        if not path or not chosen:return
+        with ui.dialog() as dialog,ui.card().classes("w-full").style("max-width:520px"):
+            ui.label("Comparar checkpoints en headless").classes("text-h6")
+            ui.label(", ".join(chosen)).classes("text-caption").style("overflow-wrap:anywhere")
+            episodes=ui.number("Episodios por política",value=32,min=1,max=10000,format="%.0f").props("outlined dense")
+            nominal=ui.checkbox("Incluir controlador nominal (baseline)",value=True)
+            ui.label("Mismo snapshot, semilla y escenario. Las evaluaciones se ejecutan secuencialmente; las terminaciones pueden cambiar la secuencia de comandos de cada política.").classes("studio-muted text-caption")
+            def launch():
                 try:
-                    path=current["run"]
-                    if not path:
-                        raise ValueError("No hay snapshot asociado")
-                    available=checkpoints(path)
-                    if not available:
-                        raise ValueError("No hay checkpoint PPO disponible")
-                    if kind=="resume" and cp.value not in ("latest",available[0]):
-                        raise ValueError("Reanudar requiere el último checkpoint para no sobrescribir el historial. Usa fine-tuning para partir de uno anterior.")
-                    identity=jobs.start(kind,run_path=path,name=f"{run_name(path)} · {kind}",checkpoint=cp.value or "latest",iterations=int(iterations.value or 100))
-                    refresh_history()
-                    key=next((k for k,v in records.items() if v["id"]==identity), "run:"+path.name)
-                    if key in chooser.options:chooser.value=key
+                    identity=jobs.compare_checkpoints(path,chosen,episodes=int(episodes.value or 32),nominal=bool(nominal.value))
+                    batch_state["item"]=jobs.status(identity)
+                    dialog.close()
+                    ui.notify("Comparación iniciada",type="positive")
                 except Exception as exc:notify_error(exc)
+            ui.button("Cancelar",on_click=dialog.close).props("flat")
+            ui.button("Evaluar",icon="play_arrow",on_click=launch)
+        dialog.open()
 
-            def open_sim(operation, source):
-                path=current["run"]
-                if not path:
-                    ui.notify("Selecciona una ejecución",type="warning");return
-                ui.navigate.to("/simulation?"+urlencode({"run":path.name,"checkpoint":cp.value or "latest","operation":operation,"source":source}))
+    def comparison_jobs(path):
+        if not path:return []
+        result=[]
+        for rec in jobs.list_all(limit=500):
+            if rec["kind"]!="compare_checkpoints":continue
+            try:
+                item=jobs.status(rec["id"])
+                if item.get("run")==str(path):result.append(item)
+            except (OSError,ValueError,KeyError):continue
+        return result
 
-            with ui.row().classes("w-full"):
-                ui.button("Simular checkpoint",icon="play_arrow",on_click=lambda:open_sim("play","policy")).props("outline")
-                ui.button("Simular nominal",on_click=lambda:open_sim("play","snapshot")).props("outline")
-                ui.button("Evaluar checkpoint",on_click=lambda:open_sim("evaluate","policy")).props("outline")
-                ui.button("Evaluar nominal",on_click=lambda:open_sim("evaluate","snapshot")).props("outline")
-                with ui.dialog() as resume_confirm, ui.card():
-                    ui.label("¿Continuar el entrenamiento original desde el último checkpoint?")
-                    ui.button("Cancelar", on_click=resume_confirm.close).props("flat")
-                    ui.button("Reanudar", on_click=lambda: (resume_confirm.close(), action("resume")))
-                ui.button("Reanudar PPO", on_click=resume_confirm.open).props("outline")
-                ui.button("Exportar ONNX", on_click=lambda: action("export")).props("outline")
-                ui.button("Crear experimento desde run",icon="science",on_click=lambda:import_dialog(False)).props("outline")
-                ui.button("Fine-tuning desde checkpoint",icon="fork_right",on_click=lambda:import_dialog(True)).props("outline")
-                ui.button("Eliminar ejecución",icon="delete_forever",color="negative",on_click=lambda:delete_run_dialog()).props("flat")
+    def results_dialog():
+        path=current["run"]
+        if not path:return
+        groups={}
+        for file in sorted((path/"evaluations").glob("*.json"),reverse=True):
+            try:
+                data=json.loads(file.read_text())
+                identity=data.get("comparison_id") or file.stem
+                groups.setdefault(identity,[]).append(data)
+            except (OSError,ValueError):continue
+        with ui.dialog() as dialog,ui.card().classes("w-full").style("max-width:1050px"):
+            ui.label("Resultados de evaluación").classes("text-h6")
+            if not groups:ui.label("Todavía no hay evaluaciones guardadas.").classes("studio-muted")
+            else:
+                options={key:f"{key} · {len(values)} evaluaciones" for key,values in groups.items()}
+                choice=ui.select(options,value=next(iter(options)),label="Comparación").props("outlined dense").classes("w-full")
+                table_box=ui.column().classes("w-full").style("overflow:auto;max-height:60vh")
+                def render():
+                    table_box.clear()
+                    values=sorted(groups[choice.value],key=lambda v:(not v.get("nominal_only"),str(v.get("checkpoint"))))
+                    columns=[{"name":"metric","label":"Métrica","field":"metric","align":"left"}]
+                    for i,value in enumerate(values):
+                        label="Nominal" if value.get("nominal_only") else Path(value.get("checkpoint") or "Desconocido").name
+                        columns.append({"name":str(i),"field":str(i),"label":label,"align":"right"})
+                    metrics=sorted({key for value in values for key in value.get("metrics",{})})
+                    rows=[]
+                    for key in ["mean_step_reward","completion_fraction","episodes_finished",*metrics]:
+                        row={"metric":key}
+                        for i,value in enumerate(values):
+                            val=value.get(key,value.get("metrics",{}).get(key))
+                            row[str(i)]=f"{val:.4g}" if isinstance(val,(int,float)) else "—"
+                        rows.append(row)
+                    with table_box:
+                        ui.table(columns=columns,rows=rows,row_key="metric",pagination=0).classes("w-full").props("dense flat")
+                choice.on_value_change(lambda _:render())
+                render()
+            ui.button("Cerrar",on_click=dialog.close)
+        dialog.open()
 
-    def import_dialog(finetune):
+    def import_dialog(finetune, selected="latest"):
         path=current["run"]
         if not path:
             return
-        selected=cp.value or "latest"
         if finetune and not checkpoints(path):
             ui.notify("No hay checkpoint PPO disponible",type="warning");return
         with ui.dialog() as dialog,ui.card().classes("w-full").style("max-width:520px"):
@@ -249,8 +342,6 @@ def runs(job: str = "", run: str = ""):
             def save():
                 try:
                     name = rename_run(run, field.value, jobs.root)
-                    if current["run"] == run:
-                        title.text = name
                     dialog.close()
                     refresh_history()
                     ui.notify("Nombre actualizado", type="positive")
@@ -262,75 +353,72 @@ def runs(job: str = "", run: str = ""):
             field.on("keydown.enter", save)
         dialog.open()
 
+    def update_selection():
+        names=checkpoint_state["selected"]
+        sizes=checkpoint_state["sizes"]
+        selection_info.text=f"{len(names)} seleccionados · {sum(sizes[n] for n in names)/1e6:.2f} MB"
+        evaluate_button.set_enabled(bool(names))
+        delete_button.set_enabled(bool(names))
+
+    def select_checkpoints(older):
+        sizes=checkpoint_state["sizes"]
+        checkpoint_state["selected"]=set(list(sizes)[1:]) if older else set()
+        for name,box in checkpoint_state["boxes"].items():
+            box.value=name in checkpoint_state["selected"]
+        update_selection()
+
     def update_checkpoints(run):
-        sizes = checkpoint_sizes(run) if run else {}
-        options = ["latest", *sizes]
-        if list(cp.options) != options:
-            cp.set_options(options, value=cp.value if cp.value in options else "latest")
-        checkpoint_info.text = f"{len(sizes)} checkpoints · {sum(sizes.values()) / 1e6:.1f} MB"
-        manage_cp.set_enabled(bool(sizes))
+        sizes=checkpoint_sizes(run) if run else {}
+        if checkpoint_state["run"]==run and checkpoint_state["sizes"]==sizes:
+            return sizes
+        if checkpoint_state["run"]!=run:checkpoint_state["selected"].clear()
+        checkpoint_state.update(run=run,sizes=sizes,boxes={})
+        checkpoint_state["selected"].intersection_update(sizes)
+        checkpoint_info.text=f"{len(sizes)} checkpoints · {sum(sizes.values())/1e6:.1f} MB"
+        checkpoint_list.clear()
+        with checkpoint_list:
+            if not sizes:ui.label("No hay checkpoints").classes("studio-muted text-caption")
+            for index,(name,size) in enumerate(sizes.items()):
+                with ui.row().classes("studio-checkpoint-row w-full items-center no-wrap gap-1"):
+                    box=ui.checkbox(value=name in checkpoint_state["selected"]).props("dense")
+                    checkpoint_state["boxes"][name]=box
+                    def change(e,n=name):
+                        if n not in checkpoint_state["sizes"]:return
+                        if e.value:checkpoint_state["selected"].add(n)
+                        else:checkpoint_state["selected"].discard(n)
+                        update_selection()
+                    box.on_value_change(change)
+                    ui.label(name).classes("studio-checkpoint-name").tooltip(name)
+                    if index==0:ui.icon("star",size="13px").classes("studio-muted").tooltip("Último checkpoint")
+                    ui.label(f"{size/1e6:.2f} MB").classes("studio-muted studio-checkpoint-size")
+                    with ui.button(icon="more_vert").props("flat dense round size=sm"):
+                        with ui.menu():
+                            ui.menu_item("Exportar ONNX",on_click=lambda n=name,p=run:launch_action("export",p,n))
+                            ui.menu_item("Fine-tuning desde checkpoint",on_click=lambda n=name:import_dialog(True,n))
+        update_selection()
         return sizes
 
     def checkpoint_dialog():
-        run = current["run"]
-        if not run:
-            return
-        try:
-            sizes = checkpoint_sizes(run)
-            if not sizes:
-                raise ValueError("No hay checkpoints disponibles")
-            latest = next(iter(sizes))
-            with ui.dialog() as dialog, ui.card().classes("w-full").style("max-width:660px"):
-                ui.label("Gestionar checkpoints").classes("text-h6")
-                ui.label(run_name(run)).classes("text-weight-medium")
-                ui.label("Selecciona solo los archivos que quieras eliminar. No se borran métricas, YAML, evaluaciones ni exportaciones ONNX.").classes("studio-muted text-caption")
-                ui.label(f"{len(sizes)} archivos · {sum(sizes.values())/1e6:.1f} MB").classes("text-caption")
-                options = {name: f"{name} · {size/1e6:.2f} MB" + (" · último" if name==latest else "") for name,size in sizes.items()}
-                selected = ui.select(options, multiple=True, value=[], label="Checkpoints a eliminar").props("outlined dense use-chips use-input").classes("w-full")
-                selection_info = ui.label("0 archivos · 0 MB").classes("studio-muted text-caption")
-                def refresh_selection(_=None):
-                    keys = selected.value or []
-                    selection_info.text = f"{len(keys)} archivos · {sum(sizes[k] for k in keys)/1e6:.2f} MB a liberar"
-                    if latest in keys:
-                        selection_info.text += " · incluye el último checkpoint"
-                    confirm.set_enabled(bool(keys))
-                with ui.row().classes("w-full gap-1"):
-                    ui.button("Seleccionar antiguos", on_click=lambda: setattr(selected, "value", [k for k in sizes if k != latest])).props("outline dense")
-                    ui.button("Limpiar selección", on_click=lambda: setattr(selected, "value", [])).props("flat dense")
-                def request_delete():
-                    chosen = list(selected.value or [])
-                    if not chosen:
-                        return
-                    with ui.dialog() as confirm_dialog, ui.card().classes("w-full").style("max-width:520px"):
-                        ui.label(f"¿Eliminar definitivamente {len(chosen)} checkpoints?").classes("text-weight-medium")
-                        ui.label(f"Se liberarán {sum(sizes[k] for k in chosen)/1e6:.2f} MB.")
-                        ui.label(", ".join(chosen)).classes("text-caption").style("overflow-wrap:anywhere;max-height:130px;overflow:auto")
-                        if latest in chosen:
-                            ui.label("Estás eliminando el checkpoint más reciente.").classes("text-warning")
-                        if len(chosen)==len(sizes):
-                            ui.label("El run quedará sin pesos PPO; no podrás reanudarlo ni reproducir su política.").classes("text-negative")
-                        def delete():
-                            try:
-                                freed = jobs.delete_checkpoints(run, chosen)
-                                confirm_dialog.close()
-                                dialog.close()
-                                if current["run"] == run:
-                                    update_checkpoints(run)
-                                ui.notify(f"Eliminados {len(chosen)} checkpoints · {freed/1e6:.2f} MB", type="positive")
-                            except Exception as exc:
-                                notify_error(exc)
-                        with ui.row().classes("w-full justify-end"):
-                            ui.button("Cancelar", on_click=confirm_dialog.close).props("flat")
-                            ui.button("Eliminar definitivamente", color="negative", on_click=delete)
-                    confirm_dialog.open()
-                with ui.row().classes("w-full justify-end"):
-                    ui.button("Cerrar", on_click=dialog.close).props("flat")
-                    confirm = ui.button("Eliminar seleccionados", icon="delete", color="negative", on_click=request_delete)
-                    confirm.set_enabled(False)
-                selected.on_value_change(refresh_selection)
-            dialog.open()
-        except Exception as exc:
-            notify_error(exc)
+        path=current["run"]
+        sizes=checkpoint_state["sizes"]
+        chosen=list(checkpoint_state["selected"])
+        if not path or not chosen:return
+        with ui.dialog() as dialog,ui.card().classes("w-full").style("max-width:520px"):
+            ui.label(f"¿Eliminar definitivamente {len(chosen)} checkpoints?").classes("text-h6")
+            ui.label(f"Se liberarán {sum(sizes[n] for n in chosen)/1e6:.2f} MB.")
+            ui.label(", ".join(chosen)).classes("text-caption").style("overflow-wrap:anywhere;max-height:130px;overflow:auto")
+            if next(iter(sizes)) in chosen:ui.label("Incluye el último checkpoint.").classes("text-warning")
+            if len(chosen)==len(sizes):ui.label("El run quedará sin pesos PPO.").classes("text-negative")
+            def delete():
+                try:
+                    freed=jobs.delete_checkpoints(path,chosen)
+                    dialog.close()
+                    if current["run"]==path:update_checkpoints(path)
+                    ui.notify(f"Eliminados {len(chosen)} checkpoints · {freed/1e6:.2f} MB",type="positive")
+                except Exception as exc:notify_error(exc)
+            ui.button("Cancelar",on_click=dialog.close).props("flat")
+            ui.button("Eliminar definitivamente",color="negative",on_click=delete)
+        dialog.open()
 
     def create_metrics(key, *, primary=False):
         with grid:
@@ -487,11 +575,9 @@ def runs(job: str = "", run: str = ""):
             else:
                 options[key]=f"{item['name']} · {item['kind']} · {item['id'][:6]}"
         options.update({f"run:{name}":labels[name] for name in saved if f"run:{name}" not in options})
-        needle=str(query.value or "").lower()
         previous=chooser.value
         if old_item and previous not in options:
             previous=job_keys.get(old_item["id"],previous)
-        options={k:v for k,v in options.items() if needle in v.lower() or k==previous}
         preferred=job_keys.get(job) or ("run:"+run if run else None)
         default=preferred if preferred in options else next(iter(options),None)
         value=previous if previous in options else default
@@ -514,41 +600,6 @@ def runs(job: str = "", run: str = ""):
         if chooser.value and chooser.value.startswith("run:"):
             return saved.get(chooser.value[4:])
         return None
-
-    def render_results(run):
-        result_box.clear()
-        with result_box:
-            if not run:
-                ui.label("Todavía no hay snapshot.").classes("studio-muted")
-                return
-            try:
-                meta = json.loads((run / "experiment.json").read_text())
-                ui.label(f"{meta['robot']['name']} · {meta['controller']['mode']} · {meta['scenario']['name']}")
-                ui.label("Experimento de origen: "+str(meta.get("experiment",{}).get("name","Desconocido"))).classes("studio-muted text-caption")
-                with ui.expansion("Configuración efectiva").classes("w-full"):
-                    ui.code(json.dumps(meta, indent=2), language="json").classes("w-full")
-                import json as _json
-                evaluations = {}
-                for name in ("evaluation_nominal.json", "evaluation_policy.json"):
-                    path = run / name
-                    if path.is_file():
-                        with ui.expansion(name).classes("w-full"):
-                            ui.code(path.read_text(), language="json").classes("w-full")
-                        if name.startswith("evaluation"):
-                            evaluations[name] = _json.loads(path.read_text()).get("metrics", {})
-                if evaluations:
-                    fig = go.Figure()
-                    for name, metrics in evaluations.items():
-                        fig.add_bar(name=name, x=list(metrics), y=list(metrics.values()))
-                    fig.update_layout(template="plotly_dark", barmode="group", height=350)
-                    ui.plotly(fig).classes("w-full")
-                    ui.label("Las métricas tienen unidades diferentes; compara cada métrica entre políticas.").classes("studio-muted text-caption")
-                with ui.expansion("Historial de evaluaciones").classes("w-full"):
-                    for path in sorted((run / "evaluations").glob("*.json"), reverse=True):
-                        with ui.expansion(path.stem).classes("w-full"):
-                            ui.code(path.read_text(), language="json").classes("w-full")
-            except (OSError, ValueError, KeyError) as exc:
-                ui.label(str(exc))
 
     def read_all(runs):
         output = {}
@@ -672,7 +723,7 @@ def runs(job: str = "", run: str = ""):
             item = records.get(chooser.value)
             run = run_for(item)
             current["item"] = item
-            title.text = run_name(run) if run else (item["name"] if item else "Selecciona una ejecución")
+            run_menu.set_visibility(bool(run))
             rename_button.set_visibility(bool(run))
             state = item["status"] if item else ("historical" if run else "none")
             badges = {"running":("En ejecución","primary"), "starting":("Iniciando","info"),
@@ -684,18 +735,35 @@ def runs(job: str = "", run: str = ""):
             status_badge.text = label
             status_badge.props(f"color={color}")
             summary.text = item["kind"] if item else ""
-            stop_button.set_visibility(bool(item and item["status"] in {"running","starting","closing"}))
+            batches=comparison_jobs(run)
+            batch=batches[0] if batches else None
+            batch_state["item"]=batch
+            batch_active=bool(batch and batch["status"] in ACTIVE)
+            console_item=batch if batch else item
+            if batch:
+                try:
+                    info=json.loads((Path(batch["folder"])/"batch.json").read_text())
+                    count,total_batch=info["completed"],info["total"]
+                    batch_label.text=f"Evaluación {count}/{total_batch} · "+(info.get("current","") if batch_active else batch["status"])
+                    batch_progress.value=count/max(1,total_batch)
+                    batch_progress.set_visibility(True)
+                except (OSError,ValueError,KeyError):pass
+            else:
+                batch_label.text="Sin comparaciones"
+                batch_progress.set_visibility(False)
+            if not batch_active:console_item=item if item else batch
+            stop_button.set_visibility(batch_active or bool(item and item["status"] in ACTIVE))
             signature = (str(run), tuple((p.name,p.stat().st_mtime_ns) for p in
                          sorted(run.glob("*.json")))) if run else None
             if signature != current["result_signature"]:
                 current["run"] = run
                 current["result_signature"] = signature
-                render_results(run)
+                pass
             update_checkpoints(run)
-            if item and item["id"] != log_state["key"]:
-                log_state.update(reader=LogReader(Path(item["logfile"])), key=item["id"])
+            if console_item and console_item["id"] != log_state["key"]:
+                log_state.update(reader=LogReader(Path(console_item["logfile"])), key=console_item["id"])
                 log_text.text = ""
-            elif not item:
+            elif not console_item:
                 log_state.update(reader=None, key=None)
                 log_text.text = "Sin consola gestionada para este run."
             reader = log_state["reader"]
@@ -751,7 +819,6 @@ def runs(job: str = "", run: str = ""):
         finally:
             busy = False
 
-    query.on_value_change(lambda _: refresh_history())
     create_metrics("metrics", primary=True)
     ui.timer(0.2, restore_dock, once=True)
     refresh_history()
