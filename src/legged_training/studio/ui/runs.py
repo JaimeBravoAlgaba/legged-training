@@ -79,7 +79,7 @@ def runs(job: str = "", run: str = ""):
         ui.button("Comparar runs",icon="compare",on_click=lambda:comparison_dialog.open()).props("outline dense")
         with ui.dialog() as comparison_dialog,ui.card().classes("w-full").style("max-width:600px"):
             ui.label("Comparar métricas entre ejecuciones").classes("text-h6")
-            comparisons=ui.select({},multiple=True,label="Comparar runs",use_input=True).props("outlined dense use-chips").classes("w-full")
+            comparisons=ui.select({},multiple=True,label="Comparar runs",with_input=True).props("outlined dense use-chips").classes("w-full")
             ui.button("Cerrar",on_click=comparison_dialog.close).props("flat")
         ui.button("Comparar YAML", icon="compare_arrows", on_click=lambda: config_diff()).props("flat dense")
         ui.button("Restablecer distribución", icon="dashboard_customize", on_click=lambda: ui.run_javascript("window.leggedDock.reset()")).props("flat dense").tooltip("Arrastra las cabeceras para mover paneles y los separadores para redimensionarlos")
@@ -88,7 +88,7 @@ def runs(job: str = "", run: str = ""):
     with ui.element("div").classes("studio-run-status"):
         with ui.column().classes("studio-run-identity gap-1"):
             with ui.row().classes("w-full items-center no-wrap gap-1"):
-                chooser = ui.select({},label="Ejecución",use_input=True).props("outlined dense hide-bottom-space").classes("studio-run-chooser")
+                chooser = ui.select({},label="Ejecución",with_input=True).props("outlined dense hide-bottom-space").classes("studio-run-chooser")
                 rename_button = ui.button(icon="edit", on_click=lambda: rename_dialog()).props("flat dense round size=sm")
                 rename_button.classes("studio-run-rename").tooltip("Renombrar ejecución")
                 rename_button.set_visibility(False)
