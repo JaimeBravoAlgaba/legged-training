@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import difflib
+import math
 from datetime import datetime, timezone
 import json
 from urllib.parse import urlencode
@@ -55,6 +56,21 @@ def runs(job: str = "", run: str = ""):
 .studio-checkpoints-card>*{flex-shrink:0;max-width:100%}
 .studio-checkpoint-list{max-height:55%;min-height:80px;overflow:auto;flex-shrink:1!important;flex-wrap:nowrap!important}
 .studio-checkpoint-size{font-size:11px;white-space:nowrap}
+.studio-metrics-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:5px 10px;width:100%;min-width:0;flex-shrink:0}
+.studio-metrics-select{flex:0 1 175px;min-width:125px;max-width:100%}
+.studio-metrics-toolbar .q-field--dense .q-field__control{height:34px;min-height:34px}
+.studio-metrics-toolbar .q-field__native,.studio-metrics-toolbar .q-field__input{font-size:12px}
+.studio-metrics-tools{display:flex;align-items:center;justify-content:flex-end;flex:1 1 auto;flex-wrap:wrap;gap:5px 10px;min-width:0}
+.studio-metrics-axis{width:125px;max-width:100%}
+.studio-metrics-smoothing{gap:2px!important;flex-wrap:nowrap!important}
+.studio-metrics-smoothing .q-btn{min-height:27px;min-width:25px;padding:2px}
+.studio-metrics-smoothing .q-field{width:64px;min-width:0}
+.studio-metrics-smoothing input{text-align:center;font-variant-numeric:tabular-nums}
+.studio-metrics-smoothing input::-webkit-inner-spin-button,.studio-metrics-smoothing input::-webkit-outer-spin-button{-webkit-appearance:none;margin:0}
+.studio-metrics-smoothing input[type=number]{appearance:textfield;-moz-appearance:textfield}
+.studio-metric-active{background:#39466e!important;color:#c5d0ff!important}
+.studio-metrics-note{font-size:11px;line-height:1.35;overflow-wrap:anywhere}
+.studio-dock-metrics-card{gap:6px!important}
 .studio-run-identity .q-badge,.studio-run-identity .q-btn{flex-shrink:0}
 .studio-run-progress{min-width:0;width:100%;gap:5px}
 .studio-run-progress-track{width:100%;height:8px!important;flex-shrink:0;border-radius:5px;overflow:hidden}
@@ -434,33 +450,73 @@ def runs(job: str = "", run: str = ""):
             with dock_panel(key, "Métricas de entrenamiento" if primary else "Métricas adicionales",
                             remove=None if primary else lambda: remove_metrics(key)) as panel:
                 with ui.card().classes("studio-panel studio-dock-metrics-card w-full"):
-                    tags = ui.select([], multiple=True, label="Métricas").props("outlined dense use-chips use-input").classes("w-full")
-                    with ui.row().classes("w-full items-center"):
-                        axis = ui.select({"iteration":"Iteraciones", "time":"Tiempo (min)", "transitions":"Transiciones"},
-                                         value="iteration", label="Eje X").props("outlined dense")
-                        logarithmic = ui.switch("Escala log")
-                    ui.label("Suavizado exponencial").classes("studio-muted text-caption")
-                    smoothing = ui.slider(min=0, max=0.95, step=0.05, value=0.6).props("label")
-                    notice = ui.label("Esperando eventos TensorBoard...").classes("studio-muted")
+                    with ui.row().classes("studio-metrics-toolbar"):
+                        tags = ui.select([], multiple=True, with_input=True).props('outlined dense options-dense hide-bottom-space display-value="Métricas · 0"').classes("studio-metrics-select")
+                        tags.add_slot("option", """
+                            <q-item v-bind="props.itemProps" :class="{'studio-metric-active': props.selected}">
+                                <q-item-section>{{ props.opt.label }}</q-item-section>
+                                <q-item-section side v-if="props.selected">
+                                    <q-icon name="check" color="primary" />
+                                </q-item-section>
+                            </q-item>
+                        """)
+                        tags.tooltip("Seleccionar las métricas visibles")
+                        with ui.row().classes("studio-metrics-tools"):
+                            axis = ui.select({"iteration":"Iteraciones", "time":"Tiempo (min)", "transitions":"Transiciones"},
+                                             value="iteration", label="Eje X").props("outlined dense hide-bottom-space").classes("studio-metrics-axis")
+                            logarithmic = ui.switch("Log").props("dense").tooltip("Escala logarítmica en Y")
+                            with ui.row().classes("studio-metrics-smoothing items-center"):
+                                ui.label("Suavizado").classes("studio-muted text-caption").tooltip("Suavizado exponencial: 0 = desactivado")
+                                ui.button(icon="remove",on_click=lambda:step_smoothing(key,-.05)).props('flat dense size=sm aria-label="Reducir suavizado"')
+                                smoothing = ui.number(value=.6,min=0,max=.95,step=.05,format="%.2f").props('outlined dense hide-bottom-space aria-label="Suavizado exponencial"').classes("studio-smoothing-input")
+                                ui.button(icon="add",on_click=lambda:step_smoothing(key,.05)).props('flat dense size=sm aria-label="Aumentar suavizado"')
+                    notice = ui.label("Esperando eventos TensorBoard...").classes("studio-muted studio-metrics-note")
                     legend = ui.row().classes("studio-chart-key")
                     charts = ui.element("div").classes("studio-chart-grid")
         metric_panels[key] = dict(panel=panel, tags=tags, axis=axis, logarithmic=logarithmic,
                                   smoothing=smoothing, notice=notice, chart_box=charts, figures={}, cards={}, legend=legend,
-                                  primary=primary, desired=None, updating=False)
-        for widget in (tags, axis, logarithmic, smoothing):
+                                  primary=primary, desired=None, updating=False, smooth_value=.6)
+        for widget in (tags, axis, logarithmic):
             widget.on_value_change(lambda _, k=key, is_tags=widget is tags: panel_changed(k, is_tags))
+        smoothing.on_value_change(lambda _, k=key: smoothing_changed(k))
+        smoothing.on("blur",lambda _, k=key: finish_smoothing(k))
         update_panel(metric_panels[key], current.get("available", []), [])
         return panel
+
+    def step_smoothing(key, delta):
+        panel = metric_panels.get(key)
+        if panel:
+            panel["smoothing"].value = round(max(0.,min(.95,panel["smooth_value"]+delta)),2)
+
+    def smoothing_changed(key):
+        panel=metric_panels.get(key)
+        if not panel or panel["updating"]:
+            return
+        value=panel["smoothing"].value
+        if value is None or not math.isfinite(float(value)) or not 0<=float(value)<=.95:
+            return
+        panel["smooth_value"]=float(value)
+        panel_changed(key,False)
+
+    def finish_smoothing(key):
+        panel=metric_panels.get(key)
+        if panel:
+            panel["smoothing"].value=panel["smooth_value"]
+
+    def remove_metric(panel, tag):
+        panel["tags"].value=[name for name in panel["tags"].value or [] if name!=tag]
 
     def panel_changed(key, is_tags):
         panel = metric_panels.get(key)
         if not panel or panel["updating"]:
             return
         if is_tags:
-            panel["desired"] = list(panel["tags"].value or [])
+            unavailable=[tag for tag in panel["desired"] or [] if tag not in current.get("available",[])]
+            panel["desired"] = list(panel["tags"].value or []) + unavailable
+        panel["tags"].props(f'display-value="Métricas · {len(panel["tags"].value or [])}"')
         draw_panel(panel)
         data = {"tags": panel["desired"], "axis": panel["axis"].value,
-                "log": panel["logarithmic"].value, "smoothing": panel["smoothing"].value}
+                "log": panel["logarithmic"].value, "smoothing": panel["smooth_value"]}
         ui.run_javascript("window.leggedDock.settings(" + json.dumps(key) + "," + json.dumps(data) + ")")
 
     def save_extras():
@@ -501,7 +557,8 @@ def runs(job: str = "", run: str = ""):
                     if config.get("axis") in ("iteration", "time", "transitions"):
                         panel["axis"].value = config["axis"]
                     panel["logarithmic"].value = bool(config.get("log", False))
-                    panel["smoothing"].value = max(0., min(.95, float(config.get("smoothing", .6))))
+                    panel["smooth_value"] = max(0., min(.95, float(config.get("smoothing", .6))))
+                    panel["smoothing"].value = panel["smooth_value"]
                 finally:
                     panel["updating"] = False
                 update_panel(panel, current.get("available", []), [])
@@ -638,15 +695,16 @@ def runs(job: str = "", run: str = ""):
                 tags.set_options(available, value=selected)
             finally:
                 panel["updating"] = False
+        tags.props(f'display-value="Métricas · {len(selected)}"')
         panel["notice"].text = (" · ".join(warnings) if warnings else
             (f"{len(available)} métricas disponibles" if available else "Esperando eventos TensorBoard..."))
         draw_panel(panel)
 
     def draw_panel(panel):
-        tags, axis, smoothing = panel["tags"], panel["axis"], panel["smoothing"]
+        tags, axis, smoothing = panel["tags"], panel["axis"], panel["smooth_value"]
         logarithmic, chart_box, figures = panel["logarithmic"], panel["chart_box"], panel["figures"]
         selected = list(tags.value or [])
-        signature = (tuple(selected), axis.value, smoothing.value, logarithmic.value,
+        signature = (tuple(selected), axis.value, smoothing, logarithmic.value,
                      tuple((name, run_name(saved[name]) if name in saved else name, tag, len(points), points[-1] if points else None)
                            for name, series in current["series"].items() for tag in selected
                            for points in (series.get(tag, []),)))
@@ -661,10 +719,10 @@ def runs(job: str = "", run: str = ""):
         with chart_box:
             for tag in selected:
                 if tag not in figures:
-                    cards[tag], figures[tag] = chart_card(tag, go.Figure())
+                    cards[tag], figures[tag] = chart_card(tag, go.Figure(), on_remove=lambda t=tag:remove_metric(panel,t))
         run_names = list(current["series"])
         display_names = {name: run_name(saved[name]) if name in saved else name for name in run_names}
-        legend_signature = (tuple(display_names.items()), bool(smoothing.value))
+        legend_signature = (tuple(display_names.items()), bool(smoothing))
         if panel.get("legend_signature") != legend_signature:
             panel["legend"].clear()
             with panel["legend"]:
@@ -675,8 +733,8 @@ def runs(job: str = "", run: str = ""):
                             display = display_names[name]
                             ui.label(f"R{index+1}: {display[:24]}{'…' if len(display)>24 else ''}").classes("text-caption")
                             ui.tooltip(f"{display} · {name}")
-                if run_names and smoothing.value:
-                    ui.label("Trazo tenue: original · sólido: suavizado").classes("studio-muted text-caption")
+                if len(run_names)>1 and smoothing:
+                    ui.label("Original / suavizado").classes("studio-muted text-caption")
             panel["legend_signature"] = legend_signature
         for tag in selected:
             fig = go.Figure()
@@ -704,11 +762,11 @@ def runs(job: str = "", run: str = ""):
                 label = f"R{index+1}" if len(run_names) > 1 else "Original"
                 hover = "%{meta}<br>x: %{x}<br>Valor: %{y:.5g}<extra>%{fullData.name}</extra>"
                 fig.add_scatter(x=x, y=y, mode="lines", name=label, meta=display_names[name],
-                                opacity=0.28 if smoothing.value else 1,
-                                line=dict(color=color, width=1.2 if smoothing.value else 1.8),
+                                opacity=0.28 if smoothing else 1,
+                                line=dict(color=color, width=1.2 if smoothing else 1.8),
                                 hovertemplate=hover)
-                if smoothing.value:
-                    fig.add_scatter(x=x, y=smooth(y, float(smoothing.value)), mode="lines",
+                if smoothing:
+                    fig.add_scatter(x=x, y=smooth(y, float(smoothing)), mode="lines",
                                     name=(f"R{index+1} · suavizado" if len(run_names)>1 else "Suavizado"),
                                     meta=display_names[name], line=dict(color=color,width=2), hovertemplate=hover)
             fig.update_layout(template="plotly_dark", autosize=True, showlegend=False,

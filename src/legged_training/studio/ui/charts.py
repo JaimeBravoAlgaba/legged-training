@@ -132,7 +132,7 @@ def install_chart_layout():
 """)
 
 
-def chart_card(tag: str, figure):
+def chart_card(tag: str, figure, *, on_remove=None):
     with ui.element("section").classes("studio-chart-card").props("data-metric=" + shlex.quote(tag)) as card:
         with ui.row().classes("studio-chart-header no-wrap"):
             with ui.row().classes("studio-chart-handle items-center no-wrap gap-1"):
@@ -141,5 +141,7 @@ def chart_card(tag: str, figure):
                 ui.tooltip(tag)
             with ui.button(icon="width_full").classes("studio-chart-width").props("flat dense size=sm"):
                 ui.tooltip("Alternar ancho completo")
+            if on_remove is not None:
+                ui.button(icon="close",on_click=on_remove).classes("studio-chart-remove").props('flat dense size=sm aria-label="Quitar métrica"').tooltip("Quitar métrica del panel")
         plot = ui.plotly(figure).classes("studio-chart-body").style("width:100%;height:100%;min-height:0")
     return card, plot
