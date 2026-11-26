@@ -148,6 +148,35 @@ class GitServiceTest(unittest.TestCase):
             self.git.commit("legged-training", "bad")
 
 
+class CheckpointComparisonTest(unittest.TestCase):
+    def test_batch_spec_and_validation(self):
+        from unittest.mock import Mock, patch
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp)
+            run=root/"outputs"/"training"
+            run.mkdir(parents=True)
+            (run/"experiment.json").write_text("{}")
+            for name in ("model_50.pt","model_100.pt"):
+                (run/name).write_bytes(b"weights")
+            service=JobService(root)
+            with patch.object(service.env,"isaac_python",return_value=Path(sys.executable)), \
+                 patch.object(service.env,"cpp_sources",return_value=root), \
+                 patch("legged_training.studio.jobs.subprocess.Popen",return_value=Mock(pid=123456)):
+                with self.assertRaises(ValueError):
+                    service.compare_checkpoints(run,["../bad.pt"])
+                identity=service.compare_checkpoints(run,["model_50.pt","model_100.pt"],episodes=32,nominal=True)
+                spec=json.loads((service.folder/identity/"spec.json").read_text())
+                self.assertEqual(spec["labels"],["Nominal","model_50.pt","model_100.pt"])
+                self.assertEqual(len(spec["commands"]),3)
+                for argv in spec["commands"]:
+                    self.assertIn("--headless",argv)
+                    self.assertEqual(argv[argv.index("--episodes")+1],"32")
+                    self.assertEqual(argv[argv.index("--run")+1],str(run))
+                self.assertIn("--nominal-only",spec["commands"][0])
+                self.assertEqual(spec["commands"][2][-1],"model_100.pt")
+                self.assertEqual(spec["env"]["LEGGED_EVALUATION_BATCH"],identity)
+
+
 class WorkerTest(unittest.TestCase):
     def test_worker_cancels_and_confirms_exit(self):
         import time

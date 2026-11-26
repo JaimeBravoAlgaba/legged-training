@@ -130,6 +130,8 @@ def runs(job: str = "", run: str = ""):
         ui.element("div").classes("studio-dock-layer")
         with dock_panel("console", "Consola de Isaac Lab"), ui.card().classes("studio-panel studio-dock-console-card w-full"):
             with ui.row().classes("w-full items-center"):
+                console_source=ui.select({"auto":"Automática","training":"Entrenamiento","evaluation":"Evaluación"},value="auto",label="Consola").props("outlined dense").classes("w-full")
+                console_source.set_visibility(False)
                 follow = ui.switch("Seguir salida", value=True)
                 pause = ui.switch("Pausar visor", value=False)
                 search = ui.input("Buscar en ventana").props("outlined dense clearable")
@@ -751,14 +753,21 @@ def runs(job: str = "", run: str = ""):
                 try:
                     info=json.loads((Path(batch["folder"])/"batch.json").read_text())
                     count,total_batch=info["completed"],info["total"]
-                    batch_label.text=f"Evaluación {count}/{total_batch} · "+(info.get("current","") if batch_active else batch["status"])
+                    batch_status=badges.get(batch["status"],(batch["status"],"grey-7"))[0]
+                    batch_label.text=f"Evaluación {count}/{total_batch} · "+(info.get("current",batch_status) if batch_active else batch_status)
                     batch_progress.value=count/max(1,total_batch)
                     batch_progress.set_visibility(True)
                 except (OSError,ValueError,KeyError):pass
             else:
                 batch_label.text="Sin comparaciones"
                 batch_progress.set_visibility(False)
-            if not batch_active:console_item=item if item and item["status"] in ACTIVE else batch or item
+            console_source.set_visibility(bool(batch and item))
+            if console_source.value=="training" and item:
+                console_item=item
+            elif console_source.value=="evaluation" and batch:
+                console_item=batch
+            else:
+                console_item=batch if batch_active else item or batch
             stop_button.set_visibility(batch_active or bool(item and item["status"] in ACTIVE))
             stop_button.text="Detener evaluación" if batch_active else "Detener"
             signature = (str(run), tuple((p.name,p.stat().st_mtime_ns) for p in
