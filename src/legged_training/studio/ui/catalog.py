@@ -12,10 +12,10 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
     from ..robot_preview import preview_signature
     store = ConfigStore()
     state = {"name": selected or None, "source": "", "editor": None,
-             "tab": "timing" if group == "robots" and tab == "timing" else "description"}
+             "tab": "timing" if group == "robots" and tab == "timing" else "description", "timing_dirty": None}
 
     def dirty():
-        return state["editor"] is not None and state["editor"].value != state["source"]
+        return (state["editor"] is not None and state["editor"].value != state["source"]) or bool(state["timing_dirty"] and state["timing_dirty"]())
 
     def mark_browser_dirty(flag):
         editor = state["editor"]
@@ -43,6 +43,7 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
                 def discard():
                     dialog.close()
                     mark_browser_dirty(False)
+                    ui.run_javascript("window.studioDirty?.delete(\u0027timing\u0027)")
                     action()
                 ui.button("Descartar", color="negative", on_click=discard)
         dialog.open()
@@ -50,6 +51,9 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
     def select(name):
         state["name"] = name
         state["editor"] = None
+        state["timing_dirty"] = None
+        if group == "robots":
+            ui.run_javascript("window.leggedDock?.detach()")
         content.refresh()
 
     def switch_tab(value):
@@ -58,6 +62,8 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
         def switch():
             state["tab"] = value
             state["editor"] = None
+            state["timing_dirty"] = None
+            ui.run_javascript("window.leggedDock?.detach()")
             content.refresh()
         guard(switch)
 
@@ -75,9 +81,25 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
                     ui.button(label, on_click=lambda key=key: switch_tab(key)).props(
                         "unelevated" if state["tab"] == key else "flat").classes(
                         "studio-robot-tab-active" if state["tab"] == key else "")
-                if name:
+                if is_timing:
+                    picker = ui.select(names, value=name, label="Robot").props("outlined dense").style("min-width:180px")
+                    def change_robot(e):
+                        if e.value == name:
+                            return
+                        chosen = e.value
+                        picker.value = name
+                        guard(lambda: select(chosen))
+                    picker.on_value_change(change_robot)
+                elif name:
                     ui.label(name).classes("studio-muted")
-        grid = " studio-robots-timing-grid" if is_timing else " studio-robots-grid" if group == "robots" else ""
+        if is_timing:
+            from .timing import timing_panel
+            if name:
+                state["timing_dirty"] = timing_panel(name)
+            else:
+                ui.label("Crea un robot en Descripción.").classes("studio-muted")
+            return
+        grid = " studio-robots-grid" if group == "robots" else ""
         with ui.row().classes("w-full items-start gap-4" + grid).style("flex-wrap:wrap"):
             with ui.card().classes("studio-panel" + (" studio-robots-library" if group == "robots" else "")).style("width:245px;max-width:100%"):
                 panel_heading("Archivos", f"configs/{group}")
@@ -103,11 +125,6 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
                               on_click=lambda: guard(lambda: create(True))).props("outline")
             if not name:
                 ui.label("Crea un archivo YAML para empezar.").classes("studio-muted")
-                return
-            if is_timing:
-                from .timing import timing_panel
-                with ui.column().classes("studio-robot-timing-content w-full"):
-                    timing_panel(name)
                 return
             with ui.card().classes("studio-panel flex-1" + (" studio-robots-editor" if group == "robots" else "")).style("min-width:290px"):
                 source = store.read(group, name)
@@ -189,10 +206,12 @@ def environments(name: str = ""):
 
 @ui.page("/robots")
 def robots(name: str = "", tab: str = "description"):
-    shell("/robots", "Robots", "Modelos y configuraciones físicas. Valida cada nuevo modelo antes de simular.")
+    shell("/robots", "Robots", "Modelos y configuraciones físicas.")
+    from .dock import install_dock
+    from .timing_diagram import install_graph
+    install_dock("timing")
+    install_graph()
     ui.add_head_html("""<style>
-.studio-robots-timing-grid{display:grid!important;grid-template-columns:minmax(155px,220px) minmax(0,1fr);gap:12px!important;align-items:start}
-.studio-robots-timing-grid>.studio-panel,.studio-robot-timing-content{min-width:0!important;width:100%!important;max-width:100%!important}
 .studio-robot-tabs{border-bottom:1px solid #303947;padding-bottom:8px}
 .studio-robots-grid{display:grid!important;grid-template-columns:minmax(155px, .8fr) minmax(290px,2fr) minmax(310px,2.3fr);gap:12px!important;align-items:start}
 .studio-robots-grid>.studio-panel{width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box}
@@ -202,7 +221,7 @@ def robots(name: str = "", tab: str = "description"):
 .studio-robot-frame{display:block;width:100%;border:0;flex:1 1 0;min-height:0;background:#141b26;border-radius:7px}
 @media(max-width:1150px){.studio-robots-grid{grid-template-columns:minmax(140px,.6fr) minmax(250px,1fr)}
 .studio-robot-viewer{grid-column:2;position:relative;top:0;height:460px}}
-@media(max-width:650px){.studio-robots-timing-grid{grid-template-columns:minmax(0,1fr)}.studio-robots-grid{grid-template-columns:minmax(0,1fr)}.studio-robot-viewer{grid-column:auto}}
+@media(max-width:650px){.studio-robots-grid{grid-template-columns:minmax(0,1fr)}.studio-robot-viewer{grid-column:auto}}
 </style>""")
     configuration_editor("robots", name, tab)
 

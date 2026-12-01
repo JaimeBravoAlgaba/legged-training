@@ -26,7 +26,7 @@ legged-studio-cli = "legged_training.studio.cli:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-"legged_training.studio" = ["static/robot_viewer/*"]
+"legged_training.studio" = ["static/robot_viewer/*", "static/timing_graph.js"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

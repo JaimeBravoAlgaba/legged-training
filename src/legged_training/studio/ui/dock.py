@@ -4,7 +4,7 @@ from nicegui import ui
 
 
 def install_dock(workspace="runs"):
-    if workspace not in {"runs", "recipes"}:
+    if workspace not in {"runs", "recipes", "timing"}:
         raise ValueError("Unknown docking workspace")
     ui.add_head_html("""
 <style>
@@ -13,6 +13,7 @@ def install_dock(workspace="runs"):
 .studio-dock-panel {position:absolute;min-width:0;min-height:0;overflow:hidden;
   display:flex;flex-direction:column;gap:0;border:1px solid #303947;border-radius:8px;
   background:#181f2a;box-sizing:border-box;container-type:inline-size}
+.studio-dock-panel[hidden]{display:none!important}
 .studio-dock-panel>.studio-panel {flex:1 1 0;min-height:0;width:100%;min-width:0;
   max-width:100%;overflow:auto;border:0!important;border-radius:0!important;padding:10px!important}
 .studio-dock-header {flex:0 0 33px;background:#202837;border-bottom:1px solid #303947;
@@ -45,23 +46,24 @@ def install_dock(workspace="runs"):
 <script>
 (() => {
  const workspace='__WORKSPACE__';
- const key=workspace==='runs'?'legged-studio-dock-v2':'legged-studio-recipes-dock-v1', oldKey='legged-studio-dock-v1', gap=7;
+ const key=workspace==='runs'?'legged-studio-dock-v2':workspace==='timing'?'legged-studio-timing-dock-v1':'legged-studio-recipes-dock-v1', oldKey='legged-studio-dock-v1', gap=7;
  const root=()=>document.querySelector('.studio-dock');
  const layer=()=>root()?.querySelector(':scope > .studio-dock-layer');
- const panels=()=>Array.from(root()?.children||[]).filter(e=>e.matches('.studio-dock-panel'));
+ const allPanels=()=>Array.from(root()?.children||[]).filter(e=>e.matches('.studio-dock-panel'));
+ const panels=()=>allPanels().filter(e=>!e.hidden);
  const leaf=id=>({id}), split=(axis,ratio,a,b)=>({axis,ratio,a,b});
  function columns(list){
    if(!list.length)return null;
    if(list.length===1)return leaf(list[0]);
    return split('x',1/list.length,leaf(list[0]),columns(list.slice(1)));
  }
- const defaultTree=()=>workspace==='recipes'?columns(panels().map(e=>e.dataset.dockKey)):split('x',.20,
+ const defaultTree=()=>workspace==='timing'?split('x',.64,split('y',.57,leaf('pipeline'),leaf('timeline')),leaf('metrics')):workspace==='recipes'?columns(panels().map(e=>e.dataset.dockKey)):split('x',.20,
    leaf('results'),
    split('x',.6875,leaf('metrics'),leaf('console')));
  const read=k=>{try{return JSON.parse(localStorage.getItem(k)||'null')}catch(_){return null}};
  const old=workspace==='runs'?(read(oldKey)||{}):{};
  let state=read(key)||{tree:defaultTree(),extras:old.extras||[],settings:old.settings||{}};
- let tree=state.tree, observer, mutation, raf=0, dragging=null, resizing=null, preview=null;
+ let tree=state.tree, observer, mutation, observedRoot, raf=0, dragging=null, resizing=null, preview=null;
  let rects=new Map(), splitterRects=new Map();
  const save=()=>{state.tree=tree;try{localStorage.setItem(key,JSON.stringify(state))}catch(_){}};
  const ids=t=>!t?[]:t.id?[t.id]:[...ids(t.a),...ids(t.b)];
@@ -151,6 +153,7 @@ def install_dock(workspace="runs"):
  }
  function apply(){
    const el=root();if(!el||!layer())return;
+   if(workspace==='timing')for(const p of allPanels())p.hidden=(state.hidden||[]).includes(p.dataset.dockKey);
    workspaceHeight();reconcile();
    rects=new Map();splitterRects=new Map();
    const map=new Map(panels().map(e=>[e.dataset.dockKey,e]));
@@ -166,9 +169,11 @@ def install_dock(workspace="runs"):
  function schedule(){if(!raf)raf=requestAnimationFrame(()=>{raf=0;apply()})}
  function init(){
    const el=root();
-   if(el&&!observer){
+   if(el&&el!==observedRoot){
+     observer?.disconnect();mutation?.disconnect();
      observer=new ResizeObserver(schedule);observer.observe(el);
      mutation=new MutationObserver(schedule);mutation.observe(el,{childList:true});
+     observedRoot=el;
      window.addEventListener('resize',schedule);
    }
    apply();
@@ -177,7 +182,15 @@ def install_dock(workspace="runs"):
  function extras(list){state.extras=list;reconcile();save();schedule()}
  function settings(id,value){state.settings=state.settings||{};state.settings[id]=value;save()}
  function forget(id){tree=remove(tree,id);state.extras=(state.extras||[]).filter(k=>k!==id);if(state.settings)delete state.settings[id];window.leggedCharts?.forget(id);save();schedule()}
- function reset(){tree=defaultTree();reconcile();save();schedule()}
+ function toggle(id,visible){
+   if(workspace!=='timing')return;
+   const hidden=new Set(state.hidden||[]);
+   if(visible)hidden.delete(id);else if(hidden.size<allPanels().length-1)hidden.add(id);
+   state.hidden=[...hidden];apply();save();schedule();
+   window.dispatchEvent(new Event('resize'));
+ }
+ function reset(){state.hidden=[];if(workspace==='timing')allPanels().forEach(p=>p.hidden=false);tree=defaultTree();reconcile();save();schedule();window.dispatchEvent(new Event('resize'))}
+ function detach(){observer?.disconnect();mutation?.disconnect();observedRoot=null;dragging=null;resizing=null;preview=null;window.removeEventListener('resize',schedule)}
  function setRatio(path,ratio){
    const t=at(path),r=splitterRects.get(path);if(!t||!r)return;
    t.ratio=clamp(ratio,r.lo,r.hi);schedule();
@@ -228,7 +241,7 @@ def install_dock(workspace="runs"):
  function finish(e,cancel=false){
    if(resizing){resizing=null;save();schedule()}
    if(dragging){
-     if(!cancel&&dragging.active)dock(dragging.id,targetAt(position(e),dragging.id));
+     if(root()&&!cancel&&dragging.active)dock(dragging.id,targetAt(position(e),dragging.id));
      dragging=null;showPreview(null);
    }
    root()?.classList.remove('studio-dock-dragging');
@@ -247,6 +260,7 @@ def install_dock(workspace="runs"):
  });
  document.addEventListener('pointermove',e=>{
    if(!resizing&&!dragging)return;
+   if(!root()){dragging=null;resizing=null;return}
    const p=position(e);
    if(resizing){
      const r=splitterRects.get(resizing.path);if(!r)return;
@@ -267,7 +281,7 @@ def install_dock(workspace="runs"):
    const negative=t?.axis==='x'?'ArrowLeft':'ArrowUp',positive=t?.axis==='x'?'ArrowRight':'ArrowDown';
    if(e.key===negative||e.key===positive){setRatio(bar.dataset.path,t.ratio+(e.key===negative?-.03:.03));save();e.preventDefault()}
  });
- window.leggedDock={init,apply:schedule,extras,settings,forget,reset};
+ window.leggedDock={init,apply:schedule,extras,settings,forget,reset,toggle,detach};
 })();
 </script>
 """.replace("__WORKSPACE__", workspace))

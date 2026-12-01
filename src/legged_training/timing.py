@@ -283,7 +283,7 @@ class Profiles:
             raise ValueError("Profile already belongs to a robot")
         self.rename(key, meta.get("name", key), robot)
 
-    def save(self, key, record, *, start=0., end=None, robot=None, target_hz=None):
+    def save(self, key, record, *, start=0., end=None, robot=None, target_hz=None, name=None):
         path = self.path(key)
         if path.exists():
             raise ValueError("Profile already exists: " + key)
@@ -291,7 +291,7 @@ class Profiles:
         data = analyze(selected, target_hz)
         path.parent.mkdir(parents=True, exist_ok=True)
         sample = path.with_suffix(".npz")
-        metadata = {"version": 1, "name": key, "robot": robot or None, "source": record.source,
+        metadata = {"version": 1, "name": name or key, "robot": robot or None, "source": record.source,
                     "schema_fields": record.width, "interval_s": [float(start), float(record.time[-1] if end is None else end)],
                     "samples_file": sample.name, **data}
         temp = path.parent / (uuid4().hex + ".npz")
