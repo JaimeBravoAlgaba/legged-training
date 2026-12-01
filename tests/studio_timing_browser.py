@@ -27,16 +27,26 @@ with tempfile.TemporaryDirectory() as directory:
         with sync_playwright() as p:
             browser = p.chromium.launch()
             page = browser.new_page(viewport={"width":1440,"height":900})
-            page.goto("http://127.0.0.1:8765/timing")
+            page.goto("http://127.0.0.1:8765/robots?name=soberano")
+            expect(page.locator(".studio-robot-frame")).to_be_visible()
+            page.get_by_role("button",name="Timing",exact=True).click()
+            expect(page.get_by_text("Caracterización temporal · soberano")).to_be_visible()
             page.locator(".q-field").filter(has_text="Ruta en el servidor").locator("input").fill(str(path))
             page.get_by_role("button",name="Abrir",exact=True).click()
             expect(page.get_by_text("66 campos · 5 muestras",exact=False)).to_be_visible(timeout=20000)
             expect(page.get_by_text("period_mean_ms",exact=True)).to_be_visible(timeout=20000)
+            page.get_by_role("button",name="Estimador",exact=True).click()
+            expect(page.get_by_role("button",name="estimator_input_age_ms",exact=True)).to_be_visible()
+            page.get_by_role("button",name="Ciclo siguiente").click()
+            expect(page.locator(".q-field").filter(has_text="Índice del ciclo").locator("input")).to_have_value("1")
             page.locator(".q-field").filter(has_text="ID del perfil").locator("input").fill(profile)
             page.get_by_role("button",name="Guardar perfil",exact=True).click()
             expect(page.get_by_text("Perfil guardado",exact=True).last).to_be_visible(timeout=20000)
             meta, saved = profiles.load(profile)
             assert meta["summary"]["samples"] == 5
+            assert meta["robot"] == "soberano"
+            page.get_by_role("button",name="Descripción",exact=True).click()
+            expect(page.locator(".studio-robot-frame")).to_be_visible()
             assert len(saved.receipt_ns) == 5
             browser.close()
     finally:

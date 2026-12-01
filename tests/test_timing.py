@@ -57,6 +57,19 @@ class TimingTest(unittest.TestCase):
             p.delete("test")
             self.assertEqual(p.list(),[])
 
+    def test_robot_profiles(self):
+        with tempfile.TemporaryDirectory() as directory:
+            p = Profiles(directory)
+            p.save("a", fixture(), robot="soberano")
+            p.save("b", fixture(), robot="go2")
+            p.save("c", fixture())
+            self.assertEqual(p.for_robot("soberano"), {"a":"a"})
+            self.assertEqual(p.for_robot(None), {"c":"c"})
+            p.assign("c", "soberano")
+            self.assertEqual(p.for_robot("soberano"), {"a":"a", "c":"c"})
+            with self.assertRaises(ValueError):
+                p.assign("b", "soberano")
+
     def test_zip_escape(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory)/"bad.zip"

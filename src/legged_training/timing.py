@@ -271,6 +271,18 @@ class Profiles:
     def list(self):
         return sorted(p.stem for p in self.root.glob("*.yaml"))
 
+    def for_robot(self, robot):
+        """IDs and display names of profiles explicitly associated with robot."""
+        return {key: meta.get("name", key) for key in self.list()
+                if (meta := self.metadata(key)).get("robot") == robot or
+                (robot is None and not meta.get("robot"))}
+
+    def assign(self, key, robot):
+        meta = self.metadata(key)
+        if meta.get("robot"):
+            raise ValueError("Profile already belongs to a robot")
+        self.rename(key, meta.get("name", key), robot)
+
     def save(self, key, record, *, start=0., end=None, robot=None, target_hz=None):
         path = self.path(key)
         if path.exists():

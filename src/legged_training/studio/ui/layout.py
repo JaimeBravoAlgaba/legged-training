@@ -14,7 +14,6 @@ NAV = [
         ("/controllers", "tune", "Controladores"),
         ("/environments", "terrain", "Escenarios"),
         ("/agents", "model_training", "Agentes PPO"),
-        ("/timing", "timer", "Timing"),
     ]),
     ("DESARROLLO", [
         ("/git", "account_tree", "Git"),

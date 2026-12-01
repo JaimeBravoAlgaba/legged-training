@@ -817,7 +817,7 @@ posture editing or physics simulation are performed.
 ## Offline timing profiles
 
 After updating, run `bash scripts/studio/bootstrap.sh` and `bash scripts/studio/start.sh`.
-Open **Timing** to enter a server-side rosbag path or upload a `.zip`, `.db3` or `.mcap`.
+Open **Robots → select robot → Timing** to enter a server-side rosbag path or upload a `.zip`, `.db3` or `.mcap`. Profiles are associated automatically with the selected robot; unassigned legacy profiles can be explicitly associated. The interactive pipeline shows execution durations and input ages (not transport latency), with statistics or a selected cycle synchronized to its Gantt chart. Missing measurements show N/D. The old `/timing` URL redirects to Robots.
 For split bags, use the directory with `metadata.yaml` or ZIP the entire directory.
 Select an interval, optionally specify the target frequency (e.g. 100 Hz), and save a profile.
 Only `/debug/timing` is read; no ROS 2 installation or live subscription is required.
