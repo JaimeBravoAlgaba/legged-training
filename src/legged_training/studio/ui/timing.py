@@ -57,7 +57,7 @@ def timing_panel(robot_name):
     profiles = Profiles()
     s = dict(record=None, selected=None, data=None, active=None, dirty=False, busy=False,
              compare=None, compare_data=None, element=None, controls=False, signature=None,
-             comparison_key=None, request=0)
+             comparison_key=None)
     options = lambda: profiles.for_robot(robot_name)
     panel_names = {"pipeline":"Pipeline temporal", "timeline":"Cronograma temporal", "metrics":"Métricas"}
 
@@ -146,7 +146,7 @@ def timing_panel(robot_name):
         save_button.set_enabled(loaded and s["dirty"] and not busy)
         rename_action.set_enabled(active and not busy)
         delete_action.set_enabled(active and not busy)
-        adopt_action.set_enabled(not busy)
+        adopt_action.set_enabled(not busy and bool(profiles.for_robot(None)))
         export_action.set_enabled(loaded and not busy)
         progress.set_visibility(busy)
 
@@ -163,6 +163,7 @@ def timing_panel(robot_name):
                                 value=s["comparison_key"] if s["comparison_key"] in opts and s["comparison_key"] != s["active"] else None)
         finally:
             s["controls"] = False
+        update_actions()
 
     def index():
         r = s["selected"]
@@ -310,6 +311,12 @@ def timing_panel(robot_name):
             render()
         except Exception as exc:
             notify_error(exc)
+            if s["signature"] is not None:
+                s["controls"]=True
+                try:
+                    start.value,end.value,target.value=s["signature"]
+                finally:
+                    s["controls"]=False
         finally:
             set_busy(False)
 
@@ -479,8 +486,9 @@ def timing_panel(robot_name):
                 notify_error(exc)
 
     async def comparison(event):
-        if s["controls"] or event.value==s["comparison_key"]:
+        if s["controls"] or s["busy"] or event.value==s["comparison_key"]:
             return
+        set_busy(True)
         try:
             key=event.value
             if key and key not in options():
@@ -493,6 +501,8 @@ def timing_panel(robot_name):
             s.update(comparison_key=None,compare=None,compare_data=None)
             refresh_profiles()
             notify_error(exc)
+        finally:
+            set_busy(False)
 
     async def export():
         if s["selected"] is None:
@@ -549,4 +559,4 @@ def timing_panel(robot_name):
     fit.on_click(lambda: ui.run_javascript(f"window.leggedTimingGraph.fit({graph.id})"))
     update_actions()
     ui.timer(.15,initialize,once=True)
-    return lambda: s["dirty"] or s["busy"]
+    return lambda: (s["dirty"], s["busy"])

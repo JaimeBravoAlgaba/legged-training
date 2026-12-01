@@ -64,7 +64,7 @@ def install_dock(workspace="runs"):
  const old=workspace==='runs'?(read(oldKey)||{}):{};
  let state=read(key)||{tree:defaultTree(),extras:old.extras||[],settings:old.settings||{}};
  let tree=state.tree, observer, mutation, observedRoot, raf=0, dragging=null, resizing=null, preview=null;
- let rects=new Map(), splitterRects=new Map();
+ let rects=new Map(), splitterRects=new Map(), plotResize=0;
  const save=()=>{state.tree=tree;try{localStorage.setItem(key,JSON.stringify(state))}catch(_){}};
  const ids=t=>!t?[]:t.id?[t.id]:[...ids(t.a),...ids(t.b)];
  const valid=(t,seen=new Set(),depth=0)=>{
@@ -165,6 +165,7 @@ def install_dock(workspace="runs"):
    layout(tree,{x:0,y:0,w:width,h:el.clientHeight},'',map);
    renderSplitters();
    window.leggedCharts?.apply();
+   if(workspace==='timing'){clearTimeout(plotResize);plotResize=setTimeout(()=>{if(root())for(const el of root().querySelectorAll('.js-plotly-plot'))if(el.offsetWidth&&el.offsetHeight)window.Plotly?.Plots.resize(el)},90)}
  }
  function schedule(){if(!raf)raf=requestAnimationFrame(()=>{raf=0;apply()})}
  function init(){
@@ -190,7 +191,7 @@ def install_dock(workspace="runs"):
    window.dispatchEvent(new Event('resize'));
  }
  function reset(){state.hidden=[];if(workspace==='timing')allPanels().forEach(p=>p.hidden=false);tree=defaultTree();reconcile();save();schedule();window.dispatchEvent(new Event('resize'))}
- function detach(){observer?.disconnect();mutation?.disconnect();observedRoot=null;dragging=null;resizing=null;preview=null;window.removeEventListener('resize',schedule)}
+ function detach(){clearTimeout(plotResize);observer?.disconnect();mutation?.disconnect();observedRoot=null;dragging=null;resizing=null;preview=null;window.removeEventListener('resize',schedule)}
  function setRatio(path,ratio){
    const t=at(path),r=splitterRects.get(path);if(!t||!r)return;
    t.ratio=clamp(ratio,r.lo,r.hi);schedule();

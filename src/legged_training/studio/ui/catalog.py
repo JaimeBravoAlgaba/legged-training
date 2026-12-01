@@ -15,7 +15,7 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
              "tab": "timing" if group == "robots" and tab == "timing" else "description", "timing_dirty": None}
 
     def dirty():
-        return (state["editor"] is not None and state["editor"].value != state["source"]) or bool(state["timing_dirty"] and state["timing_dirty"]())
+        return (state["editor"] is not None and state["editor"].value != state["source"]) or bool(state["timing_dirty"] and state["timing_dirty"]()[0])
 
     def mark_browser_dirty(flag):
         editor = state["editor"]
@@ -33,6 +33,9 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
             )
 
     def guard(action):
+        if state["timing_dirty"] and state["timing_dirty"]()[1]:
+            ui.notify("Hay una operación de timing en curso", type="warning")
+            return
         if not dirty():
             action()
             return

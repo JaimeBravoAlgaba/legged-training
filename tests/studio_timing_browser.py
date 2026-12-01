@@ -40,7 +40,7 @@ with tempfile.TemporaryDirectory() as directory:
             page.locator('[data-graph-key="estimator"]').click()
             expect(page.locator('[data-dock-key="metrics"]').get_by_text("Estimador",exact=True)).to_be_visible()
             expect(page.locator('[data-graph-key="estimator"]')).to_have_attribute("aria-pressed","true")
-            page.locator('[data-graph-key="joints"]').click()
+            page.locator('[data-graph-key="joints"] text').first.click()
             expect(page.locator('[data-dock-key="metrics"]').get_by_text("Estado articular",exact=True)).to_be_visible()
             page.get_by_role("button",name="Ciclo siguiente").click()
             expect(page.locator(".q-field").filter(has_text="Índice del ciclo").locator("input")).to_have_value("1")
