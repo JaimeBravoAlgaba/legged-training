@@ -26,7 +26,7 @@ def timing_page():
 
 def timing_panel(robot_name):
     profiles = Profiles()
-    state = {"record": None, "selected": None, "data": None, "busy": False, "compare": None, "compare_stats": None}
+    state = {"record": None, "selected": None, "data": None, "busy": False, "compare": None, "compare_stats": None, "inspection": {}}
     with ui.column().classes("w-full gap-3"):
         ui.label(f"Caracterización temporal · {robot_name}").classes("studio-section")
         with ui.card().classes("studio-panel w-full"):
@@ -66,7 +66,6 @@ def timing_panel(robot_name):
                 target = ui.number("Hz objetivo (opcional)", min=0).props("outlined dense")
                 apply_button = ui.button("Analizar")
             summary = ui.row().classes("w-full gap-4")
-            update_table = ui.column().classes("w-full")
         with ui.card().classes("studio-panel w-full"):
             panel_heading("Pipeline temporal", "Selecciona un módulo o una conexión para consultar sus mediciones.")
             with ui.row().classes("w-full items-center"):
@@ -83,6 +82,8 @@ def timing_panel(robot_name):
             panel_heading("Variables", "Duraciones anidadas no aditivas. Los campos ausentes no son cero.")
             category = ui.select(list(GROUPS), value="Ciclo", label="Categoría").props("outlined dense")
             stats_box = ui.column().classes("w-full")
+            with ui.expansion("Frecuencias de actualización y latencias host").classes("w-full"):
+                update_table = ui.column().classes("w-full")
             with ui.row().classes("items-center w-full"):
                 metric = ui.select(FIELDS, value="period_ms", label="Variable", with_input=True).classes("min-w-64")
                 kind = ui.select(["Serie temporal", "Histograma"], value="Serie temporal", label="Gráfica")
@@ -162,7 +163,7 @@ def timing_panel(robot_name):
         record = state["selected"]
         with graph:
             pipeline_diagram(state["data"], record, cycle_index(), diagram_mode.value == "Por ciclo",
-                             select_measurement, detail)
+                             select_measurement, detail, state["inspection"])
         fig = go.Figure()
         fig.update_layout(template="plotly_dark", margin=dict(l=45,r=20,t=20,b=40),
                           barmode="overlay", xaxis_title="ms desde inicio de ciclo")
@@ -180,7 +181,7 @@ def timing_panel(robot_name):
         previous.set_enabled(record is not None and cycle_index() > 0)
         following.set_enabled(record is not None and cycle_index() < len(record.receipt_ns)-1)
 
-    def render():
+    def render(update_pipeline=True):
         data = state["data"]
         summary.clear()
         update_table.clear()
@@ -206,7 +207,8 @@ def timing_panel(robot_name):
                          rows=rows,row_key="field").classes("w-full").props("dense flat")
         show_stats()
         show_plot()
-        show_pipeline()
+        if update_pipeline:
+            show_pipeline()
 
     async def apply():
         if state["record"] is None:
@@ -225,6 +227,7 @@ def timing_panel(robot_name):
 
     async def set_record(record):
         state["record"] = record
+        state["inspection"].clear()
         start.value, end.value = 0, float(record.time[-1])
         cycle.value = 0
         cycle.props(f"max={len(record.receipt_ns)-1}")
@@ -368,7 +371,7 @@ def timing_panel(robot_name):
     load_button.on_click(open_path)
     upload.on_upload(uploaded)
     apply_button.on_click(apply)
-    category.on_value_change(lambda: render() if state["data"] else None)
+    category.on_value_change(lambda: render(update_pipeline=False) if state["data"] else None)
     for control in (metric, kind):
         control.on_value_change(lambda: show_plot())
     for control in (diagram_mode, cycle):

@@ -22,7 +22,7 @@ def number(value, unit=""):
     return "N/D" if value is None or not np.isfinite(value) else f"{value:.3g}{unit}"
 
 
-def pipeline_diagram(data, record, index, single, select, detail):
+def pipeline_diagram(data, record, index, single, select, detail, inspection):
     variables = data["variables"] if data else {}
     updates = data["updates"] if data else {}
     samples = data["summary"]["samples"] if data else 0
@@ -42,11 +42,14 @@ def pipeline_diagram(data, record, index, single, select, detail):
             return None, None
         return key, updates[key]
 
-    def inspect(label, keys, stage=None):
+    def render_detail():
         detail.clear()
+        if not inspection:
+            return
+        label, keys, stage = inspection["selection"]
         with detail:
             ui.label(label).classes("studio-section")
-            if not record:
+            if record is None:
                 ui.label("Importa un rosbag o abre un perfil.").classes("studio-muted")
                 return
             flag, update = update_for(stage)
@@ -61,8 +64,11 @@ def pipeline_diagram(data, record, index, single, select, detail):
                         with ui.button(key, on_click=lambda key=key: select(key)).props("outline dense no-caps").classes("text-caption"):
                             ui.tooltip("Abrir serie temporal / histograma")
                         ui.label(number(value(key), " ms")).classes("self-center")
-            if keys and keys[0]:
-                select(keys[0])
+    def inspect(label, keys, stage=None):
+        inspection["selection"] = (label, keys, stage)
+        render_detail()
+        if keys and keys[0]:
+            select(keys[0])
 
     def block(spec):
         label, key, stage, extra = spec
@@ -113,3 +119,4 @@ def pipeline_diagram(data, record, index, single, select, detail):
             edge("Referencia residual", "controller_residual_age_ms")
             ui.label("Controlador articular").classes("studio-tag")
     ui.label("Rama residual esquemática; no se conoce su planificación ni la entrega física de comandos si no están instrumentadas. N/D = no disponible.").classes("studio-muted text-caption")
+    render_detail()

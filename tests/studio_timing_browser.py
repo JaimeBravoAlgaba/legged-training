@@ -45,6 +45,13 @@ with tempfile.TemporaryDirectory() as directory:
             meta, saved = profiles.load(profile)
             assert meta["summary"]["samples"] == 5
             assert meta["robot"] == "soberano"
+            page.get_by_role("button",name="illustrative.yaml",exact=True).click()
+            expect(page.get_by_text("Caracterización temporal · illustrative")).to_be_visible()
+            page.locator(".q-field").filter(has_text="Perfil guardado").click()
+            expect(page.get_by_role("option",name=profile,exact=True)).to_have_count(0)
+            page.keyboard.press("Escape")
+            page.get_by_role("button",name="soberano.yaml",exact=True).click()
+            expect(page.get_by_text("Caracterización temporal · soberano")).to_be_visible()
             page.get_by_role("button",name="Descripción",exact=True).click()
             expect(page.locator(".studio-robot-frame")).to_be_visible()
             assert len(saved.receipt_ns) == 5
