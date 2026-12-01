@@ -813,3 +813,22 @@ For URDF packages outside the canonical Xacro package convention, define
 Optional `preview_joint_angles` maps explicit joint names to initial positions
 for robots not using the hip/thigh/calf naming convention. No robot commands,
 posture editing or physics simulation are performed.
+
+## Offline timing profiles
+
+After updating, run `bash scripts/studio/bootstrap.sh` and `bash scripts/studio/start.sh`.
+Open **Timing** to enter a server-side rosbag path or upload a `.zip`, `.db3` or `.mcap`.
+For split bags, use the directory with `metadata.yaml` or ZIP the entire directory.
+Select an interval, optionally specify the target frequency (e.g. 100 Hz), and save a profile.
+Only `/debug/timing` is read; no ROS 2 installation or live subscription is required.
+
+```bash
+.venv-studio/bin/legged-train timing inspect /path/to/bag --target-hz 100
+.venv-studio/bin/legged-train timing import /path/to/bag --name soberano_walk --robot soberano --start 2 --target-hz 100
+.venv-studio/bin/legged-train timing list
+.venv-studio/bin/legged-train timing report soberano_walk
+.venv-studio/bin/legged-train timing export soberano_walk --output timing.csv
+```
+
+Profiles in `configs/timing/` pair YAML metadata with local compressed NPZ samples (not tracked by Git).
+Copy both files to another machine. Original bags are not copied. The source clock is used for update intervals, while bag receipt timestamps are used for interval selection and received rate. Timing is host-side only; nested durations are not additive. This does not inject delays into training.

@@ -17,3 +17,9 @@ logs/
 # Standalone NiceGUI environment and host state
 .venv-studio/
 .studio/
+
+# Offline timing artifacts
+configs/timing/*.npz
+configs/timing/*.tmp
+*.db3
+*.mcap

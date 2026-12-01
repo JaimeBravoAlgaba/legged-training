@@ -19,6 +19,8 @@ def parser():
     studio = sub.add_parser("ui", help="Launch NiceGUI Studio (does not start Isaac Sim)")
     studio.add_argument("--host", default="127.0.0.1")
     studio.add_argument("--port", type=int, default=8080)
+    from .timing import add_cli
+    add_cli(sub.add_parser("timing", help="Offline ROS 2 timing analysis"))
     for name in ("assets", "smoke", "train", "finetune", "resume", "evaluate", "play", "export"):
         s = sub.add_parser(name)
         if name in ("assets", "smoke", "train", "finetune", "play", "evaluate"):
@@ -149,6 +151,9 @@ def main(argv=None):
         from legged_training.studio.main import main as studio_main
         return studio_main(["--host", args.host, "--port", str(args.port)])
     try:
+        if args.command == "timing":
+            from .timing import run_cli
+            return run_cli(args)
         if args.command == "export":
             from .export import export_onnx
             from .run_management import run_lock
