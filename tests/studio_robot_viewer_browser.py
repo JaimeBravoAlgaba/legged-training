@@ -1,5 +1,6 @@
 """Chromium WebGL smoke test with a local articulated fixture, no Isaac or CAD."""
 import json
+import os
 import shutil
 from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
@@ -36,7 +37,13 @@ try:
         (configs/(name+".yaml")).write_text(json.dumps({"name":name,"description_repo":repo.name,
             "urdf":filename,"initial_joint_angles":{"thigh":.6}}))
     with sync_playwright() as p:
-        browser=p.chromium.launch(args=["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+        engine=os.environ.get("STUDIO_TEST_BROWSER","chromium")
+        if engine == "firefox":
+            browser=p.firefox.launch(firefox_user_prefs={"webgl.force-enabled":True})
+        elif engine == "chromium":
+            browser=p.chromium.launch(args=["--use-gl=angle","--use-angle=swiftshader","--enable-unsafe-swiftshader"])
+        else:
+            raise ValueError("STUDIO_TEST_BROWSER must be chromium or firefox")
         page=browser.new_page(viewport={"width":1920,"height":1080})
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))

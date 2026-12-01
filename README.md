@@ -370,6 +370,17 @@ Open **http://127.0.0.1:8080** on Imperial. You can alternatively start
 the UI with `./.venv-studio/bin/legged-train ui` or
 `./.venv-studio/bin/legged-studio` after installing the Studio extra.
 
+To bind Studio to a specific local or VPN interface and port:
+
+```bash
+bash scripts/studio/start.sh --host 10.0.0.12 --port 8081
+```
+
+Open `http://10.0.0.12:8081` from a reachable client. The address must be
+assigned to the Studio host. Both options are optional; the default bind
+address is `127.0.0.1` and the default port is `8080` (or `STUDIO_PORT`).
+Studio has no multi-user authentication; use a trusted network or VPN.
+
 Access from your laptop through SSH, without publicly exposing the UI:
 
 ```bash
