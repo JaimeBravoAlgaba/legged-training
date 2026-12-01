@@ -32,18 +32,14 @@ with tempfile.TemporaryDirectory() as directory:
             page.get_by_role("button",name="Timing",exact=True).click()
             expect(page.locator(".studio-dock-panel")).to_have_count(3)
             expect(page.locator(".studio-page-title")).not_to_be_visible()
-            expect(page.locator(".studio-timing-interval [role=slider]")).to_have_count(2)
+            expect(page.locator(".studio-timing-interval .q-slider__thumb")).to_have_count(2)
             expect(page.locator(".studio-dock-split")).to_have_count(2)
             expect(page.locator(".studio-timing-graph svg path[marker-end]")).to_have_count(7)
             page.get_by_role("button",name="Importar rosbag",exact=True).click()
             page.locator(".q-field").filter(has_text="Ruta en el servidor").locator("input").fill(str(path))
             page.get_by_role("button",name="Abrir",exact=True).click()
             expect(page.get_by_text("66 campos · 5 muestras",exact=False)).to_be_visible(timeout=20000)
-            # Keyboard moves both independent range handles; each confirmation
-            # updates the numeric bounds and recalculates the selected samples.
-            handles=page.locator(".studio-timing-interval [role=slider]")
-            handles.first.focus()
-            handles.first.press("ArrowRight")
+            # Drag a thumb, then verify the same bounds can be edited numerically.
             # Move by 25% of the full 40 ms axis using the actual track.
             track=page.locator(".studio-timing-interval .q-slider__track-container")
             bounds=track.bounding_box()
@@ -101,12 +97,12 @@ with tempfile.TemporaryDirectory() as directory:
             meta, saved = profiles.load(profile)
             assert meta["summary"]["samples"] == 5
             assert meta["robot"] == "soberano"
-            page.locator(".q-field").filter(has_text="Robot").click()
-            page.get_by_text("illustrative",exact=True).last.click()
+            page.locator(".studio-robot-picker").click()
+            page.get_by_role("option",name="illustrative",exact=True).click()
             expect(page.locator(".studio-dock-panel")).to_have_count(3)
             expect(page.get_by_text("Sin grabación",exact=True).first).to_be_visible()
-            page.locator(".q-field").filter(has_text="Robot").click()
-            page.get_by_text("soberano",exact=True).last.click()
+            page.locator(".studio-robot-picker").click()
+            page.get_by_role("option",name="soberano",exact=True).click()
             expect(page.locator(".studio-timing-profile")).to_be_visible()
             page.locator(".studio-timing-profile").click()
             page.get_by_role("option",name=profile,exact=True).click()

@@ -113,8 +113,8 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
                 field = ui.input("Nombre", value=name + "_copy" if copy else "").props("outlined autofocus").classes("w-full")
                 def submit():
                     try:
-                        create_named(str(field.value or "").strip(), copy)
-                        dialog.close()
+                        new = str(field.value or "").strip()
+                        create_named(new, copy)
                     except Exception as exc:
                         notify_error(exc)
                 field.on("keydown.enter", submit)
@@ -197,6 +197,17 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
                         ui.notify("Sintaxis YAML correcta", type="positive")
                     except Exception as exc:
                         notify_error(exc)
+                with ui.dialog() as confirmation, ui.card():
+                    ui.label(f"¿Eliminar {name}.yaml? Revisa antes sus referencias.")
+                    def remove():
+                        try:
+                            store.remove(group, name)
+                            confirmation.close()
+                            select(None)
+                        except Exception as exc:
+                            notify_error(exc)
+                    ui.button("Cancelar", on_click=confirmation.close).props("flat")
+                    ui.button("Eliminar", color="negative", on_click=remove)
                 if group == "robots":
                     with actions:
                         ui.button("Guardar", icon="save", on_click=save).props("dense")
@@ -208,33 +219,11 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
                                 ui.separator()
                                 ui.menu_item("Recargar YAML", on_click=lambda: guard(lambda: select(name)))
                                 ui.menu_item("Eliminar robot", on_click=lambda: guard(confirmation.open)).classes("text-negative")
-                    with ui.dialog() as confirmation, ui.card():
-                        ui.label(f"¿Eliminar {name}.yaml? Revisa antes sus referencias.")
-                        def remove():
-                            try:
-                                store.remove(group, name)
-                                confirmation.close()
-                                select(None)
-                            except Exception as exc:
-                                notify_error(exc)
-                        ui.button("Cancelar", on_click=confirmation.close).props("flat")
-                        ui.button("Eliminar", color="negative", on_click=remove)
                 else:
                     with ui.row().classes("w-full items-center gap-2"):
                         ui.button("Guardar", icon="save", on_click=save)
                         ui.button("Validar", icon="fact_check", on_click=validate).props("outline")
                         ui.button("Recargar", icon="undo", on_click=lambda: guard(lambda: select(name))).props("flat")
-                        with ui.dialog() as confirmation, ui.card():
-                            ui.label(f"¿Eliminar {name}.yaml? Revisa antes sus referencias.")
-                            def remove():
-                                try:
-                                    store.remove(group, name)
-                                    confirmation.close()
-                                    select(None)
-                                except Exception as exc:
-                                    notify_error(exc)
-                            ui.button("Cancelar", on_click=confirmation.close).props("flat")
-                            ui.button("Eliminar", color="negative", on_click=remove)
                         ui.button("Eliminar", icon="delete", color="negative",
                                   on_click=lambda: guard(confirmation.open)).props("flat")
             if group == "robots":
