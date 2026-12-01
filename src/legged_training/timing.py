@@ -63,6 +63,8 @@ def schema(message):
     names = [x.strip() for x in dims[0].label.split(",")]
     if len(names) not in (48, 66) or names != FIELDS[:len(names)] or len(message.data) != len(names):
         raise ValueError("Unknown /debug/timing schema; expected canonical 48 or 66 fields")
+    if dims[0].size != len(names) or dims[0].stride != len(names):
+        raise ValueError("Invalid /debug/timing dimension size or stride")
     return len(names)
 
 
@@ -284,8 +286,12 @@ class Profiles:
         try:
             np.savez_compressed(temp, receipt_ns=selected.receipt_ns, values=selected.values)
             with path.open("x", encoding="utf-8") as stream:
-                yaml.safe_dump(metadata, stream, sort_keys=False, allow_unicode=True)
-            temp.replace(sample)
+                try:
+                    yaml.safe_dump(metadata, stream, sort_keys=False, allow_unicode=True)
+                    temp.replace(sample)
+                except BaseException:
+                    path.unlink(missing_ok=True)
+                    raise
         finally:
             temp.unlink(missing_ok=True)
         return metadata

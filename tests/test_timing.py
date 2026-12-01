@@ -1,6 +1,8 @@
 import tempfile
 import unittest
 import zipfile
+import shutil
+import yaml
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -27,7 +29,7 @@ class TimingTest(unittest.TestCase):
 
     def test_schema(self):
         for width in (48,66,49):
-            msg = SimpleNamespace(layout=SimpleNamespace(dim=[SimpleNamespace(label=",".join(FIELDS[:width]))],data_offset=0),
+            msg = SimpleNamespace(layout=SimpleNamespace(dim=[SimpleNamespace(label=",".join(FIELDS[:width]),size=width,stride=width)],data_offset=0),
                                   data=np.zeros(width))
             if width == 49:
                 with self.assertRaises(ValueError):
@@ -64,6 +66,29 @@ class TimingTest(unittest.TestCase):
                 with bag_path(path):
                     pass
 
+    def test_missing_and_mixed_topics(self):
+        try:
+            from rosbags.rosbag2 import Writer
+            from rosbags.typesys import Stores, get_typestore
+        except ImportError:
+            self.skipTest("rosbags not installed")
+        store = get_typestore(Stores.ROS2_HUMBLE)
+        msgtype = "std_msgs/msg/Float64MultiArray"
+        types = store.types
+        for topic, widths, pattern in [("/other",[48],"does not contain"),
+                                       ("/debug/timing",[48,66],"schema changed")]:
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory)/"bag"
+                with Writer(path,version=9) as writer:
+                    conn = writer.add_connection(topic,msgtype,typestore=store)
+                    for i,width in enumerate(widths):
+                        dim = types["std_msgs/msg/MultiArrayDimension"](",".join(FIELDS[:width]),width,width)
+                        msg = types[msgtype](types["std_msgs/msg/MultiArrayLayout"]([dim],0),
+                                             fixture(width).values[i,:width])
+                        writer.write(conn,i+1,store.serialize_cdr(msg,msgtype))
+                with self.assertRaisesRegex(ValueError,pattern):
+                    read_bag(path)
+
     def test_rosbag_formats(self):
         try:
             from rosbags.rosbag2 import Writer, StoragePlugin
@@ -90,6 +115,49 @@ class TimingTest(unittest.TestCase):
                     np.testing.assert_equal(result.values,record.values)
                     standalone = next(p for p in path.iterdir() if p.suffix in (".db3",".mcap"))
                     np.testing.assert_equal(read_bag(standalone).values,record.values)
+                    archive = shutil.make_archive(str(Path(directory)/"recording"),"zip",directory,"bag")
+                    np.testing.assert_equal(read_bag(archive).values,record.values)
+
+    def test_split_sqlite(self):
+        try:
+            from rosbags.rosbag2 import Writer
+            from rosbags.typesys import Stores, get_typestore
+        except ImportError:
+            self.skipTest("rosbags not installed")
+        store = get_typestore(Stores.ROS2_HUMBLE)
+        msgtype = "std_msgs/msg/Float64MultiArray"
+        types = store.types
+        record = fixture()
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            merged = root/"merged"
+            merged.mkdir()
+            metadata = None
+            members = []
+            for part, indices in enumerate((range(2), range(2,5))):
+                path = root/f"part{part}"
+                with Writer(path,version=9) as writer:
+                    conn = writer.add_connection("/debug/timing",msgtype,typestore=store)
+                    for i in indices:
+                        dim = types["std_msgs/msg/MultiArrayDimension"](",".join(FIELDS),66,66)
+                        msg = types[msgtype](types["std_msgs/msg/MultiArrayLayout"]([dim],0),record.values[i])
+                        writer.write(conn,int(record.receipt_ns[i])+1,store.serialize_cdr(msg,msgtype))
+                doc = yaml.safe_load((path/"metadata.yaml").read_text())
+                info = doc["rosbag2_bagfile_information"]
+                file = info["relative_file_paths"][0]
+                shutil.copyfile(path/file,merged/file)
+                members.append(file)
+                if metadata is None:
+                    metadata = doc
+                else:
+                    combined = metadata["rosbag2_bagfile_information"]
+                    combined["message_count"] += info["message_count"]
+                    combined["topics_with_message_count"][0]["message_count"] += info["message_count"]
+                    combined["files"].extend(info["files"])
+                    combined["duration"]["nanoseconds"] = int(record.receipt_ns[-1]-record.receipt_ns[0])
+            metadata["rosbag2_bagfile_information"]["relative_file_paths"] = members
+            (merged/"metadata.yaml").write_text(yaml.safe_dump(metadata))
+            np.testing.assert_equal(read_bag(merged).values,record.values)
 
 
 if __name__ == "__main__":

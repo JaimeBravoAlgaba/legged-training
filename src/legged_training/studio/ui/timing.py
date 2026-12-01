@@ -22,7 +22,7 @@ def fmt(value):
 def timing_page():
     shell("/timing", "Timing", "Caracterización temporal offline · /debug/timing")
     profiles = Profiles()
-    state = {"record": None, "selected": None, "data": None, "busy": False, "compare": None}
+    state = {"record": None, "selected": None, "data": None, "busy": False, "compare": None, "compare_stats": None}
     with ui.column().classes("studio-main w-full"):
         with ui.card().classes("studio-panel w-full"):
             panel_heading("Importar rosbag", "Directorio ROS 2, SQLite3, MCAP o ZIP. Sin conexión al robot.")
@@ -147,7 +147,7 @@ def timing_page():
                 ui.label(f'{key.upper()} · P50 {fmt(value["p50"])} ms · P99 {fmt(value["p99"])} ms')
         if state["compare"] is not None:
             with compare_box:
-                other = analyze(state["compare"])["variables"]
+                other = state["compare_stats"]["variables"]
                 rows = [{"field":k, "current":fmt(data["variables"][k]["p99"]), "other":fmt(other[k]["p99"])}
                         for k in GROUPS[category.value]]
                 ui.table(columns=[{"name":k,"field":k,"label":label} for k,label in
@@ -248,6 +248,7 @@ def timing_page():
     async def comparison():
         try:
             state["compare"] = (await run.io_bound(profiles.load, compare.value))[1] if compare.value else None
+            state["compare_stats"] = await run.io_bound(analyze, state["compare"]) if state["compare"] is not None else None
             if state["data"] is not None:
                 render()
         except Exception as exc:
