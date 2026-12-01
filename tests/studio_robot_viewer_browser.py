@@ -48,6 +48,13 @@ try:
         errors=[]
         page.on("pageerror",lambda e:errors.append(str(e)))
         page.goto("http://127.0.0.1:8765/robots?name=viewer_fixture")
+        expect(page.locator(".studio-page-title")).not_to_be_visible()
+        expect(page.locator(".studio-robot-picker")).to_be_visible()
+        expect(page.locator(".studio-robots-library")).to_have_count(0)
+        expect(page.get_by_role("button",name="Guardar",exact=True)).to_be_visible()
+        def choose_robot(name):
+            page.locator(".studio-robot-picker").click()
+            page.get_by_role("option",name=name,exact=True).click()
         frame=page.frame_locator(".studio-robot-frame")
         expect(frame.locator("#status")).to_have_attribute("data-state","ready",timeout=30000)
         expect(frame.locator("#metadata")).to_contain_text("viewer_fixture")
@@ -59,14 +66,14 @@ try:
             expect(button).to_have_attribute("aria-pressed","true")
         for view in ("front","side","top","iso"):
             frame.locator(f'[data-view="{view}"]').click()
-        page.get_by_role("button",name="viewer_missing.yaml",exact=True).click()
+        choose_robot("viewer_missing")
         expect(frame.locator("#status")).to_have_attribute("data-state","ready",timeout=30000)
         expect(frame.locator("#metadata")).to_contain_text("viewer_missing")
         expect(frame.locator("#warnings")).to_be_visible()
         frame.locator("#warnings summary").click()
         expect(frame.locator("#warning-list")).to_contain_text("missing.dae")
         with page.expect_response(lambda response:"/body.dae" in response.url and response.status==200):
-            page.get_by_role("button",name="viewer_mesh.yaml",exact=True).click()
+            choose_robot("viewer_mesh")
         expect(frame.locator("#status")).to_have_attribute("data-state","ready",timeout=30000)
         expect(frame.locator("#metadata")).to_contain_text("viewer_mesh")
         expect(frame.locator("#warnings")).to_be_hidden()

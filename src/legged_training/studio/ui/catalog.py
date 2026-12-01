@@ -84,18 +84,15 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
                     ui.button(label, on_click=lambda key=key: switch_tab(key)).props(
                         "unelevated" if state["tab"] == key else "flat").classes(
                         "studio-robot-tab-active" if state["tab"] == key else "")
-                if is_timing:
-                    picker = ui.select(names, value=name, label="Robot").props("outlined dense").style("min-width:180px")
-                    def change_robot(e):
-                        if e.value == name:
-                            return
-                        chosen = e.value
-                        picker.value = name
-                        guard(lambda: select(chosen))
-                    picker.on_value_change(change_robot)
-                    toolbar = ui.row().classes("studio-timing-actions items-center gap-2")
-                elif name:
-                    ui.label(name).classes("studio-muted")
+                picker = ui.select(names, value=name, label="Robot").props("outlined dense").classes("studio-robot-picker").style("min-width:180px")
+                def change_robot(e):
+                    if e.value == name or not e.value:
+                        return
+                    chosen = e.value
+                    picker.value = name
+                    guard(lambda: select(chosen))
+                picker.on_value_change(change_robot)
+                toolbar = ui.row().classes("studio-robot-actions items-center gap-2")
         if is_timing:
             from .timing import timing_panel
             if name:
@@ -103,30 +100,55 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
             else:
                 ui.label("Crea un robot en Descripción.").classes("studio-muted")
             return
-        grid = " studio-robots-grid" if group == "robots" else ""
-        with ui.row().classes("w-full items-start gap-4" + grid).style("flex-wrap:wrap"):
-            with ui.card().classes("studio-panel" + (" studio-robots-library" if group == "robots" else "")).style("width:245px;max-width:100%"):
-                panel_heading("Archivos", f"configs/{group}")
-                for entry in names:
-                    ui.button(entry + ".yaml", icon="description",
-                              on_click=lambda entry=entry: guard(lambda: select(entry))).props(
-                        "flat dense align=left"
-                    ).classes("w-full" + (" text-primary" if entry == name else ""))
-                target = ui.input("Nombre nuevo").props("outlined dense").classes("w-full")
-                def create(copy=False):
+        def create_named(new, copy=False):
+            text = store.read(group, name) if copy else "{}\n"
+            if group in {"robots", "scenarios"}:
+                text = store.patch_text(text, {"name": new})
+            store.write(group, new, text, create=True)
+            select(new)
+
+        def create_robot(copy=False):
+            with ui.dialog() as dialog, ui.card().classes("min-w-80"):
+                ui.label("Duplicar robot" if copy else "Crear robot").classes("studio-section")
+                field = ui.input("Nombre", value=name + "_copy" if copy else "").props("outlined autofocus").classes("w-full")
+                def submit():
                     try:
-                        text = store.read(group, name) if copy else "{}\n"
-                        new = str(target.value or "")
-                        if group in {"robots", "scenarios"}:
-                            text = store.patch_text(text, {"name": new})
-                        store.write(group, new, text, create=True)
-                        select(new)
+                        create_named(str(field.value or "").strip(), copy)
+                        dialog.close()
                     except Exception as exc:
                         notify_error(exc)
-                ui.button("Crear", icon="add", on_click=lambda: guard(create)).props("outline")
-                if name:
-                    ui.button("Duplicar", icon="content_copy",
-                              on_click=lambda: guard(lambda: create(True))).props("outline")
+                field.on("keydown.enter", submit)
+                with ui.row().classes("w-full justify-end"):
+                    ui.button("Cancelar", on_click=dialog.close).props("flat")
+                    ui.button("Duplicar" if copy else "Crear", on_click=submit)
+            dialog.open()
+
+        if group == "robots":
+            with toolbar:
+                if not name:
+                    ui.button("Crear robot", icon="add", on_click=lambda: guard(create_robot)).props("dense")
+                else:
+                    actions = ui.row().classes("items-center gap-2")
+        grid = " studio-robots-grid" if group == "robots" else ""
+        with ui.row().classes("w-full items-start gap-4" + grid).style("flex-wrap:wrap"):
+            if group != "robots":
+                with ui.card().classes("studio-panel").style("width:245px;max-width:100%"):
+                    panel_heading("Archivos", f"configs/{group}")
+                    for entry in names:
+                        ui.button(entry + ".yaml", icon="description",
+                                  on_click=lambda entry=entry: guard(lambda: select(entry))).props(
+                            "flat dense align=left"
+                        ).classes("w-full" + (" text-primary" if entry == name else ""))
+                    target = ui.input("Nombre nuevo").props("outlined dense").classes("w-full")
+                    def create(copy=False):
+                        try:
+                            create_named(str(target.value or ""), copy)
+                        except Exception as exc:
+                            notify_error(exc)
+                    ui.button("Crear", icon="add", on_click=lambda: guard(create)).props("outline")
+                    if name:
+                        ui.button("Duplicar", icon="content_copy",
+                                  on_click=lambda: guard(lambda: create(True))).props("outline")
             if not name:
                 ui.label("Crea un archivo YAML para empezar.").classes("studio-muted")
                 return
@@ -134,10 +156,16 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
                 source = store.read(group, name)
                 state["source"] = source
                 frame = None
-                panel_heading(name + ".yaml", f"configs/{group}/{name}.yaml")
-                status = ui.label("Sin cambios").classes("studio-muted")
+                if group == "robots":
+                    with ui.row().classes("w-full items-center justify-between gap-1"):
+                        ui.label(name + ".yaml").classes("studio-section")
+                        status = ui.label("Sin cambios").classes("studio-muted text-caption")
+                else:
+                    panel_heading(name + ".yaml", f"configs/{group}/{name}.yaml")
+                    status = ui.label("Sin cambios").classes("studio-muted")
                 editor = ui.codemirror(source, language="yaml").classes("w-full").style(
-                    "height: max(420px, 61vh);border:1px solid #3a4355;border-radius:8px")
+                    ("flex:1;min-height:0;" if group == "robots" else "height: max(420px, 61vh);") +
+                    "border:1px solid #3a4355;border-radius:8px")
                 state["editor"] = editor
                 def changed(_):
                     status.text = ("Cambios sin guardar · vista del último YAML guardado" if group == "robots" else "Cambios sin guardar") if dirty() else "Sin cambios"
@@ -169,10 +197,17 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
                         ui.notify("Sintaxis YAML correcta", type="positive")
                     except Exception as exc:
                         notify_error(exc)
-                with ui.row().classes("w-full items-center gap-2"):
-                    ui.button("Guardar", icon="save", on_click=save)
-                    ui.button("Validar", icon="fact_check", on_click=validate).props("outline")
-                    ui.button("Recargar", icon="undo", on_click=lambda: guard(lambda: select(name))).props("flat")
+                if group == "robots":
+                    with actions:
+                        ui.button("Guardar", icon="save", on_click=save).props("dense")
+                        ui.button("Validar", icon="fact_check", on_click=validate).props("outline dense")
+                        with ui.button(icon="more_horiz").props('flat dense aria-label="Acciones de robot"'):
+                            with ui.menu():
+                                ui.menu_item("Crear robot", on_click=lambda: guard(create_robot))
+                                ui.menu_item("Duplicar robot", on_click=lambda: guard(lambda: create_robot(True)))
+                                ui.separator()
+                                ui.menu_item("Recargar YAML", on_click=lambda: guard(lambda: select(name)))
+                                ui.menu_item("Eliminar robot", on_click=lambda: guard(confirmation.open)).classes("text-negative")
                     with ui.dialog() as confirmation, ui.card():
                         ui.label(f"¿Eliminar {name}.yaml? Revisa antes sus referencias.")
                         def remove():
@@ -184,8 +219,24 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
                                 notify_error(exc)
                         ui.button("Cancelar", on_click=confirmation.close).props("flat")
                         ui.button("Eliminar", color="negative", on_click=remove)
-                    ui.button("Eliminar", icon="delete", color="negative",
-                              on_click=lambda: guard(confirmation.open)).props("flat")
+                else:
+                    with ui.row().classes("w-full items-center gap-2"):
+                        ui.button("Guardar", icon="save", on_click=save)
+                        ui.button("Validar", icon="fact_check", on_click=validate).props("outline")
+                        ui.button("Recargar", icon="undo", on_click=lambda: guard(lambda: select(name))).props("flat")
+                        with ui.dialog() as confirmation, ui.card():
+                            ui.label(f"¿Eliminar {name}.yaml? Revisa antes sus referencias.")
+                            def remove():
+                                try:
+                                    store.remove(group, name)
+                                    confirmation.close()
+                                    select(None)
+                                except Exception as exc:
+                                    notify_error(exc)
+                            ui.button("Cancelar", on_click=confirmation.close).props("flat")
+                            ui.button("Eliminar", color="negative", on_click=remove)
+                        ui.button("Eliminar", icon="delete", color="negative",
+                                  on_click=lambda: guard(confirmation.open)).props("flat")
             if group == "robots":
                 frame = robot_viewer(name)
     content()
@@ -217,22 +268,20 @@ def robots(name: str = "", tab: str = "description"):
     install_graph()
     ui.add_head_html("""<style>
 .studio-robot-tabs{border-bottom:1px solid #303947;padding-bottom:5px}
-.nicegui-content:has(.studio-timing-workspace)>.studio-main{display:none!important}
-.nicegui-content:has(.studio-timing-workspace){padding:8px!important;gap:6px!important}
-.studio-timing-actions{margin-left:auto;justify-content:flex-end;flex-wrap:wrap}
+.nicegui-content:has(.studio-robot-tabs)>.studio-main{display:none!important}
+.nicegui-content:has(.studio-robot-tabs){padding:8px!important;gap:6px!important}
+.studio-robot-actions{margin-left:auto;justify-content:flex-end;flex-wrap:wrap}
 .studio-timing-range-row{gap:8px!important;flex-wrap:wrap}
 .studio-timing-range{flex:1 1 270px;min-width:190px}
 .studio-timing-settings{margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
-@media(max-width:900px){.studio-timing-actions{margin-left:0}.studio-timing-settings{margin-left:0}}
-.studio-robots-grid{display:grid!important;grid-template-columns:minmax(155px, .8fr) minmax(290px,2fr) minmax(310px,2.3fr);gap:12px!important;align-items:start}
-.studio-robots-grid>.studio-panel{width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box}
-.studio-robots-library{max-height:calc(100vh - 200px);overflow:auto}
-.studio-robots-editor{min-width:0}
-.studio-robot-viewer{position:sticky;top:70px;height:calc(100vh - 200px);min-height:390px;display:flex;flex-direction:column;flex-wrap:nowrap;gap:8px!important}
+@media(max-width:900px){.studio-robot-actions{margin-left:0}.studio-timing-settings{margin-left:0}}
+.studio-robots-grid{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:8px!important;align-items:stretch;height:calc(100dvh - 154px);min-height:360px}
+.studio-robots-grid>.studio-panel{width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box;padding:10px!important;min-height:0}
+.studio-robots-editor,.studio-robot-viewer{height:100%;min-width:0;display:flex;flex-direction:column;flex-wrap:nowrap;gap:8px!important;overflow:hidden}
+.studio-robots-editor .nicegui-codemirror{min-height:0;overflow:auto}
 .studio-robot-frame{display:block;width:100%;border:0;flex:1 1 0;min-height:0;background:#141b26;border-radius:7px}
-@media(max-width:1150px){.studio-robots-grid{grid-template-columns:minmax(140px,.6fr) minmax(250px,1fr)}
-.studio-robot-viewer{grid-column:2;position:relative;top:0;height:460px}}
-@media(max-width:650px){.studio-robots-grid{grid-template-columns:minmax(0,1fr)}.studio-robot-viewer{grid-column:auto}}
+@media(max-width:900px){.studio-robots-grid{height:auto;grid-template-columns:minmax(0,1fr)}.studio-robots-editor,.studio-robot-viewer{height:460px}}
+
 </style>""")
     configuration_editor("robots", name, tab)
 
