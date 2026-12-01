@@ -53,7 +53,7 @@ async def ask_name(title, initial=""):
     return await dialog
 
 
-def timing_panel(robot_name):
+def timing_panel(robot_name, toolbar):
     profiles = Profiles()
     s = dict(record=None, selected=None, data=None, active=None, dirty=False, busy=False,
              compare=None, compare_data=None, element=None, controls=False, signature=None,
@@ -64,29 +64,36 @@ def timing_panel(robot_name):
     def dock_call(key, show=True):
         ui.run_javascript(f"window.leggedDock.toggle({json.dumps(key)}, {str(show).lower()})")
 
-    with ui.column().classes("w-full gap-2 studio-timing-workspace"):
-        with ui.row().classes("w-full items-center gap-2"):
-            saved = ui.select(options(), label="Perfil", clearable=True).props("outlined dense").style("min-width:220px")
-            import_button = ui.button("Importar rosbag", icon="folder_open")
-            save_button = ui.button("Guardar", icon="save").props("outline")
-            with ui.button(icon="more_horiz").props('flat dense aria-label="Acciones de perfil"'):
-                with ui.menu():
-                    rename_action = ui.menu_item("Renombrar perfil")
-                    adopt_action = ui.menu_item("Asociar perfil sin robot")
-                    export_action = ui.menu_item("Exportar CSV")
-                    delete_action = ui.menu_item("Eliminar perfil")
-            with ui.button("Paneles", icon="dashboard_customize").props("flat dense"):
-                with ui.menu():
-                    for key, title in panel_names.items():
-                        ui.menu_item("Mostrar " + title, on_click=lambda key=key: dock_call(key))
-                    ui.separator()
-                    ui.menu_item("Restablecer distribución", on_click=lambda: ui.run_javascript("window.leggedDock.reset()"))
-            status = ui.label("Sin grabación").classes("studio-muted text-caption").style("overflow-wrap:anywhere")
-        with ui.row().classes("w-full items-center gap-2"):
-            start = ui.number("Desde (s)", value=0, min=0).props("outlined dense").style("width:115px")
-            end = ui.number("Hasta (s)", value=0, min=0).props("outlined dense").style("width:115px")
-            target = ui.number("Hz objetivo", min=0).props("outlined dense").style("width:125px")
-            mode = ui.select(["Estadístico", "Por ciclo"], value="Estadístico", label="Vista").props("outlined dense").style("min-width:140px")
+    with toolbar:
+        saved = ui.select(options(), label="Perfil", clearable=True).props("outlined dense").classes("studio-timing-profile").style("width:190px")
+        import_button = ui.button("Importar rosbag", icon="folder_open").props("dense")
+        save_button = ui.button("Guardar", icon="save").props("outline dense")
+        with ui.button(icon="more_horiz").props('flat dense aria-label="Acciones de perfil"'):
+            with ui.menu():
+                rename_action = ui.menu_item("Renombrar perfil")
+                adopt_action = ui.menu_item("Asociar perfil sin robot")
+                export_action = ui.menu_item("Exportar CSV")
+                delete_action = ui.menu_item("Eliminar perfil")
+    with ui.column().classes("w-full gap-1 studio-timing-workspace"):
+        with ui.row().classes("w-full items-center studio-timing-range-row"):
+            start = ui.number("Desde (s)", value=0, min=0).props("outlined dense").classes("studio-timing-start").style("width:98px")
+            with ui.column().classes("studio-timing-range gap-0"):
+                with ui.row().classes("w-full items-center justify-between gap-1"):
+                    ui.label("Intervalo temporal").classes("studio-muted text-caption")
+                    duration_label = ui.label("0 s").classes("studio-muted text-caption")
+                interval = ui.range(min=0, max=10000, step=1, value={"min":0,"max":10000}).props("dense").classes("w-full studio-timing-interval")
+            end = ui.number("Hasta (s)", value=0, min=0).props("outlined dense").classes("studio-timing-end").style("width:98px")
+            with ui.row().classes("studio-timing-settings items-center gap-2"):
+                target = ui.number("Hz objetivo", min=0).props("outlined dense").style("width:112px")
+                mode = ui.select(["Estadístico", "Por ciclo"], value="Estadístico", label="Vista").props("outlined dense").style("width:132px")
+                with ui.button("Paneles", icon="dashboard_customize").props("flat dense"):
+                    with ui.menu():
+                        for key, title in panel_names.items():
+                            ui.menu_item("Mostrar " + title, on_click=lambda key=key: dock_call(key))
+                        ui.separator()
+                        ui.menu_item("Restablecer distribución", on_click=lambda: ui.run_javascript("window.leggedDock.reset()"))
+        with ui.row().classes("w-full items-center justify-between gap-1"):
+            status = ui.label("Sin grabación").classes("studio-muted text-caption")
             summary = ui.label("Importa un rosbag o selecciona un perfil").classes("studio-muted text-caption")
         with ui.element("div").classes("studio-dock"):
             ui.element("div").classes("studio-dock-layer")
@@ -95,7 +102,7 @@ def timing_panel(robot_name):
                     with ui.row().classes("w-full items-center justify-between"):
                         ui.label("Ejecución en nodos · edad de datos en conexiones").classes("studio-muted text-caption")
                         fit = ui.button(icon="fit_screen").props('flat dense aria-label="Encuadrar grafo"')
-                    graph = ui.element("div").classes("w-full studio-timing-graph").style("flex:1;min-height:180px;overflow:hidden")
+                    graph = ui.element("div").classes("w-full studio-timing-graph").style("flex:1 1 0;min-height:120px;overflow:hidden")
                     ui.label("RL esquemática · N/D: no disponible · edad ≠ latencia de transporte").classes("studio-muted text-caption")
             with dock_panel("timeline", panel_names["timeline"], remove=lambda: dock_call("timeline",False)):
                 with ui.card().classes("studio-panel w-full").style("display:flex;flex-direction:column;gap:4px"):
@@ -105,7 +112,9 @@ def timing_panel(robot_name):
                         following = ui.button(icon="chevron_right").props('flat dense aria-label="Ciclo siguiente"')
                         cycle_info = ui.label("Sin grabación").classes("studio-muted text-caption")
                     slider = ui.slider(min=0,max=1,value=0,step=1).props("dense").classes("w-full")
-                    gantt = ui.plotly(go.Figure()).classes("w-full").style("flex:1;min-height:140px;width:100%")
+                    gantt_empty = ui.label("Importa un rosbag o selecciona un perfil").classes("studio-muted self-center").style("margin:auto")
+                    gantt = ui.plotly(go.Figure(layout={"template":"plotly_dark"})).classes("w-full").style("flex:1;min-height:140px;width:100%")
+                    gantt.set_visibility(False)
             with dock_panel("metrics", panel_names["metrics"], remove=lambda: dock_call("metrics",False)):
                 with ui.card().classes("studio-panel w-full").style("display:flex;flex-direction:column;gap:6px"):
                     context = ui.label("Métricas globales").classes("studio-section")
@@ -115,7 +124,9 @@ def timing_panel(robot_name):
                     compare = ui.select(options(), label="Comparar con", clearable=True).props("outlined dense").classes("w-full")
                     stats_box = ui.column().classes("w-full gap-1")
                     kind = ui.toggle(["Serie temporal","Histograma","Estadísticas"], value="Serie temporal").props("dense no-caps").classes("w-full")
-                    chart = ui.plotly(go.Figure()).classes("w-full").style("flex:1;min-height:220px;width:100%")
+                    chart_empty = ui.label("Importa un rosbag o selecciona un perfil").classes("studio-muted self-center").style("margin:auto")
+                    chart = ui.plotly(go.Figure(layout={"template":"plotly_dark"})).classes("w-full").style("flex:1;min-height:180px;width:100%")
+                    chart.set_visibility(False)
                     table_box = ui.column().classes("w-full")
         with ui.dialog() as import_dialog, ui.card().classes("studio-panel").style("width:min(620px,95vw)"):
             ui.label("Importar rosbag").classes("studio-section")
@@ -143,6 +154,7 @@ def timing_panel(robot_name):
             widget.set_enabled(not busy)
         for widget in (start,end,target,metric,mode,compare,global_button,kind):
             widget.set_enabled(loaded and not busy)
+        interval.set_enabled(loaded and not busy and float(s["record"].time[-1])>0)
         save_button.set_enabled(loaded and s["dirty"] and not busy)
         rename_action.set_enabled(active and not busy)
         delete_action.set_enabled(active and not busy)
@@ -191,8 +203,11 @@ def timing_panel(robot_name):
         fig = go.Figure()
         fig.update_layout(template="plotly_dark", margin=dict(l=65,r=10,t=12,b=35),
                           barmode="overlay", xaxis_title="ms desde inicio de ciclo", showlegend=False)
+        gantt.set_visibility(r is not None)
+        gantt_empty.set_visibility(r is None)
         if r is not None:
-            cycle_info.set_text(f"{i+1}/{len(r.receipt_ns)} · {r.time[i]:.3f} s · secuencia {int(r.column('sequence')[i])}")
+            timestamp = (int(r.receipt_ns[i])-int(s["record"].receipt_ns[0]))*1e-9
+            cycle_info.set_text(f"{i+1}/{len(r.receipt_ns)} · {timestamp:.3f} s · secuencia {int(r.column('sequence')[i])}")
             for stage in STAGES:
                 begin=r.column(stage+"_start_ms")[i]
                 duration=r.column("policy_compute_ms" if stage=="policy" else stage+"_ms")[i]
@@ -215,8 +230,10 @@ def timing_panel(robot_name):
         table_box.clear()
         fig=go.Figure()
         fig.update_layout(template="plotly_dark",margin=dict(l=45,r=12,t=12,b=38),showlegend=s["compare"] is not None)
-        chart.set_visibility(kind.value!="Estadísticas")
-        if data is None or metric.value not in FIELDS:
+        available = data is not None and metric.value in FIELDS
+        chart_empty.set_visibility(not available)
+        chart.set_visibility(available and kind.value!="Estadísticas")
+        if not available:
             chart.update_figure(fig)
             return
         key=metric.value
@@ -264,7 +281,7 @@ def timing_panel(robot_name):
                     if len(missing):
                         chosen.add(a+int(missing[0]))
                     ids.extend(sorted(chosen))
-                x=r.time[ids]
+                x=r.time[ids] + ((int(r.receipt_ns[0])-int(s["record"].receipt_ns[0]))*1e-9 if label=="Actual" else 0)
                 y=vals[ids].copy()
                 # Break lines at dropped/reset sequence boundaries even after decimation.
                 seq=r.column("sequence")
@@ -296,17 +313,57 @@ def timing_panel(robot_name):
     def controls_signature():
         return (float(start.value or 0),float(end.value or 0),float(target.value) if target.value is not None else None)
 
+    def sync_interval():
+        duration = float(s["record"].time[-1])
+        a,b,_ = controls_signature()
+        interval.value = {"min":round(10000*a/duration) if duration else 0,
+                          "max":round(10000*b/duration) if duration else 10000}
+
+    async def range_changed(event):
+        if s["controls"] or s["busy"] or s["record"] is None:
+            return
+        values = event.args
+        if not isinstance(values, dict) or not {"min","max"} <= values.keys():
+            return
+        times = s["record"].time
+        duration = float(times[-1])
+        # Normalize the visual axis to avoid floating-point slider steps;
+        # snap each handle to the nearest actual recorded timestamp.
+        def nearest(value):
+            wanted = min(10000,max(0,float(value)))*duration/10000
+            i = min(len(times)-1,int(np.searchsorted(times,wanted)))
+            if i and wanted-times[i-1] <= times[i]-wanted:
+                i -= 1
+            return float(times[i])
+        s["controls"] = True
+        try:
+            start.value,end.value = nearest(values["min"]),nearest(values["max"])
+        finally:
+            s["controls"] = False
+        await apply()
+
     async def apply():
         if s["record"] is None or s["controls"] or s["busy"]:
             return
         try:
             signature=controls_signature()
             if signature==s["signature"]:
+                sync_interval()
                 return
+            duration = float(s["record"].time[-1])
+            if not 0 <= signature[0] <= signature[1] <= duration+1e-12:
+                raise ValueError("Selecciona un intervalo dentro de la grabación")
             set_busy(True)
+            old_stamp = int(s["selected"].receipt_ns[index()])
             selected=await run.io_bound(s["record"].select,signature[0],signature[1])
             data=await run.io_bound(analyze,selected,signature[2])
             s.update(selected=selected,data=data,signature=signature)
+            s["controls"]=True
+            try:
+                cycle.value=min(len(selected.receipt_ns)-1,int(np.searchsorted(selected.receipt_ns,old_stamp)))
+                sync_interval()
+            finally:
+                s["controls"]=False
             mark_dirty(True)
             render()
         except Exception as exc:
@@ -315,6 +372,7 @@ def timing_panel(robot_name):
                 s["controls"]=True
                 try:
                     start.value,end.value,target.value=s["signature"]
+                    sync_interval()
                 finally:
                     s["controls"]=False
         finally:
@@ -335,6 +393,10 @@ def timing_panel(robot_name):
         try:
             start.value=0
             end.value=float(record.time[-1])
+            start.props(f"max={end.value}")
+            end.props(f"max={end.value}")
+            duration_label.set_text(f"0 – {float(record.time[-1]):.3f} s")
+            sync_interval()
             target.value=hz
             cycle.value=0
         finally:
@@ -547,6 +609,7 @@ def timing_panel(robot_name):
     for widget in (start,end,target):
         widget.on("blur",apply)
         widget.on("keydown.enter",apply)
+    interval.on("change",range_changed,js_handler="(value)=>emit(value)")
     mode.on_value_change(lambda: show_graph())
     cycle.on_value_change(lambda e: change_cycle(e.value))
     slider.on_value_change(lambda e: change_cycle(e.value))

@@ -93,12 +93,13 @@ def configuration_editor(group: str, selected: str = "", tab: str = "description
                         picker.value = name
                         guard(lambda: select(chosen))
                     picker.on_value_change(change_robot)
+                    toolbar = ui.row().classes("studio-timing-actions items-center gap-2")
                 elif name:
                     ui.label(name).classes("studio-muted")
         if is_timing:
             from .timing import timing_panel
             if name:
-                state["timing_dirty"] = timing_panel(name)
+                state["timing_dirty"] = timing_panel(name, toolbar)
             else:
                 ui.label("Crea un robot en Descripción.").classes("studio-muted")
             return
@@ -215,7 +216,14 @@ def robots(name: str = "", tab: str = "description"):
     install_dock("timing")
     install_graph()
     ui.add_head_html("""<style>
-.studio-robot-tabs{border-bottom:1px solid #303947;padding-bottom:8px}
+.studio-robot-tabs{border-bottom:1px solid #303947;padding-bottom:5px}
+.nicegui-content:has(.studio-timing-workspace)>.studio-main{display:none!important}
+.nicegui-content:has(.studio-timing-workspace){padding:8px!important;gap:6px!important}
+.studio-timing-actions{margin-left:auto;justify-content:flex-end;flex-wrap:wrap}
+.studio-timing-range-row{gap:8px!important;flex-wrap:wrap}
+.studio-timing-range{flex:1 1 270px;min-width:190px}
+.studio-timing-settings{margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
+@media(max-width:900px){.studio-timing-actions{margin-left:0}.studio-timing-settings{margin-left:0}}
 .studio-robots-grid{display:grid!important;grid-template-columns:minmax(155px, .8fr) minmax(290px,2fr) minmax(310px,2.3fr);gap:12px!important;align-items:start}
 .studio-robots-grid>.studio-panel{width:100%!important;min-width:0!important;max-width:100%!important;box-sizing:border-box}
 .studio-robots-library{max-height:calc(100vh - 200px);overflow:auto}

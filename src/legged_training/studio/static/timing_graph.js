@@ -1,7 +1,7 @@
 /* Local, dependency-free directed timing graph. Keep viewport and nodes between samples. */
 (() => {
   const ns = 'http://www.w3.org/2000/svg';
-  const base = [0,0,1140,350];
+  const base = [10,5,1120,325];
   const positions = {
     read:[20,155,150,100,'Lectura HAL','hardware'],
     estimator:[245,155,150,100,'Estimador','processing'],
@@ -23,7 +23,7 @@
   function mount(el) {
     if(el._timingGraph)return el._timingGraph;
     const svg=make('svg',{viewBox:base.join(' '),role:'group','aria-label':'Pipeline temporal',width:'100%',height:'100%'},el);
-    svg.style.cssText='display:block;touch-action:none;user-select:none;background:#111720;border-radius:6px;min-height:180px';
+    svg.style.cssText='display:block;touch-action:none;user-select:none;background:#111720;border-radius:6px;min-height:120px';
     const defs=make('defs',{},svg), id='timing-arrow-'+el.id;
     const marker=make('marker',{id,viewBox:'0 0 10 10',refX:9,refY:5,markerWidth:7,markerHeight:7,orient:'auto-start-reverse'},defs);
     make('path',{d:'M0 0 L10 5 L0 10 z',fill:'#91a3c2'},marker);
@@ -48,7 +48,7 @@
       const g=make('g',{},svg);interactive(key,title,g);
       const fill=type==='hardware'?'#252e3b':type==='policy'?'#352b4c':'#233452';
       g._rect=make('rect',{x,y,width:w,height:h,rx:9,fill,stroke:'#566985','stroke-width':1.5},g);
-      const titleEl=text(g,x+w/2,y+22,title,13);titleEl.setAttribute('font-weight','600');
+      const titleEl=text(g,x+w/2,y+22,title,14);titleEl.setAttribute('font-weight','600');
       texts[key]=[text(g,x+w/2,y+44,'N/D',13),text(g,x+w/2,y+62,'',12),text(g,x+w/2,y+80,'',12)];
     }
     let view=[...base], drag=null;
