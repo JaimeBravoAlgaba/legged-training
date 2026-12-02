@@ -6,7 +6,7 @@ from xml.etree import ElementTree as ET
 
 from legged_training.cli import parser
 from legged_training.robot_sources import make_collision_proxy_urdf, urdf_model_mass
-from legged_training.settings import SettingsError, load_experiment
+from legged_training.settings import SettingsError, load_experiment, load_yaml
 
 
 class MultiRobotTest(unittest.TestCase):
@@ -16,6 +16,21 @@ class MultiRobotTest(unittest.TestCase):
         self.assertEqual(cfg["controller"]["mode"], "static")
         self.assertEqual(cfg["_robot"]["asset_format"], "urdf")
         self.assertTrue(cfg["_paths"]["runtime"].endswith("soberano_static.yaml"))
+
+    def test_soberano_geometry_and_controller_height_agree(self):
+        for mode in ("static", "kinematic"):
+            cfg = load_experiment("soberano_static_residual", controller=mode)
+            robot = cfg["_robot"]
+            runtime = load_yaml(cfg["_paths"]["runtime"])["locomotion"]
+            self.assertEqual(robot["urdf"], "robots/soberano/urdf/soberano_v0.urdf")
+            self.assertNotIn("xacro", robot)
+            self.assertAlmostEqual(robot["foot_radius_m"], 0.022)
+            self.assertAlmostEqual(runtime["ground_z_O"], robot["foot_radius_m"])
+            self.assertAlmostEqual(runtime["base_height"] + runtime["ground_z_O"],
+                                   robot["base_height_m"])
+            self.assertAlmostEqual(runtime["stance_controller"]["mass_kg"], 15.300816)
+            self.assertEqual(robot["initial_joint_angles"],
+                             {"hip": 0.0, "thigh": 0.9, "calf": -1.5})
 
     def test_robot_override_selects_soberano_controller(self):
         cfg = load_experiment("static_residual_flat", robot="soberano")

@@ -1,4 +1,4 @@
-# Soberano physical parameters from robots/soberano/xacro/const.xacro.
+# Soberano physical parameters from the canonical soberano_v0 model.
 # Initial control gains are conservative starting values, NOT validated in Isaac.
 scheduler:
   estimator_hz: 200
@@ -11,8 +11,9 @@ controller:
   kd: 1.0
 locomotion:
   control_mode: kinematic
-  base_height: 0.35
-  ground_z_O: 0.020
+  # Batch runtime uses foot-centre ground plane; floor-relative height is 0.333 m.
+  base_height: 0.311
+  ground_z_O: 0.022
   contact_feedback: false
   pause_when_idle: true
   base_controller:
@@ -28,9 +29,8 @@ locomotion:
   duty: 0.75
   swing_height: 0.06
   stance_controller:
-    # 6.921 trunk + 4*(0.678 hip + 1.152 thigh + 0.154 calf + 0.06 foot)
-    # + 0.001 IMU = 15.098 kg, per canonical Soberano Xacro.
-    mass_kg: 15.098  # unused in kinematic mode
+    # Total model mass from soberano_v0 URDF and robot_meta.yaml.
+    mass_kg: 15.300816  # unused in kinematic mode
 safety:
   allow_residual: true
   max_state_age_s: 0.05

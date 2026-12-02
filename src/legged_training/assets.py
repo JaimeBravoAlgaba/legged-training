@@ -32,8 +32,8 @@ def strip_world_geometries(source: Path, destination: Path) -> None:
 def prepare_asset(cfg: dict, src: Path | None = None, *, force: bool = False) -> Path:
     """After AppLauncher starts, convert the authoritative physical model to USD.
 
-    Illustrative: physical MJCF; Soberano: original inertial/collision URDF
-    expanded from canonical Xacro. Neither path re-implements the C++ model.
+    Illustrative: physical MJCF; Soberano: canonical exported inertial/collision
+    URDF (Xacro expansion remains supported for older snapshots). Neither path re-implements the C++ model.
     """
     src = src or source_root()
     paths = robot_paths(cfg, src)

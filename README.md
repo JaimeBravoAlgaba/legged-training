@@ -500,12 +500,9 @@ legged-train play --experiment static_residual_flat \
   --robot illustrative --controller kinematic --nominal-only --teleop keyboard
 ```
 
-For Soberano, install the optional Xacro executable **inside the active Conda
-environment**:
+For Soberano, use the canonical exported `soberano_v0` URDF shared with ROS2:
 
 ```bash
-python -m pip install -e '.[soberano]'
-
 # Inspect effective experiment and native controller selection *offline*.
 python - <<'PY'
 from legged_training.settings import load_experiment
@@ -530,22 +527,24 @@ legged-train play --experiment static_residual_flat \
   --robot soberano --controller kinematic --nominal-only --teleop keyboard
 ```
 
-If the Xacro executable is missing, the CLI stops **before** booting Isaac Sim
-with a clear installation error. The expansion uses canonical
-`legged-robot-description-cpp/robots/soberano/xacro/*.xacro`, rewrites only the
-legacy `$(find soberano_description)` include lookup in a temporary directory,
-and stores a generated URDF under `assets/cache/soberano/description/`.
-It does not alter the original repository. No ROS 2 runtime or DAE mesh download
-is required.
+New Soberano experiments use `legged-robot-description-cpp/robots/soberano/urdf/soberano_v0.urdf`
+directly for both physics import and C++ IK. Xacro expansion remains available
+for older snapshots and custom robot descriptions. No ROS 2 runtime or DAE mesh
+download is required for the collision proxy.
 
 **Soberano physics:** Isaac Lab imports the generated canonical URDF via its
 native `UrdfConverter` (no fabricated MJCF). All link masses, inertia tensors,
 joints and primitive collision shapes are preserved. The original per-link masses
-sum to **15.098 kg** (the C++ Static controller verifies this against the
-`stance_controller.mass_kg` YAML value). The Xacro declares 0.020 m feet and
-hip/thigh joint limits of 23.7 Nm, so the first simulation conservatively caps
-**all 12 actuators at 23.7 Nm**; calf-specific higher limits can be studied
-later. The root is free-floating and imported joint drives are disabled to
+sum to **15.300816 kg** (asset preparation verifies this against the
+`stance_controller.mass_kg` YAML value). The model declares 0.022 m feet and
+hip/thigh effort limits of 23.7 Nm (calf 45.43 Nm), so the simulation still
+conservatively caps **all 12 actuators at 23.7 Nm**. New experiments start from
+STAND (hip 0, thigh 0.9, calf -1.5 rad) at 0.333 m above the floor; the batch
+runtime uses 0.311 m above the foot centres with ground_z_O=0.022 m.
+The measured hardware mass (13.177 kg) is distinct from the simulated model mass.
+The URDF import does not reproduce MJCF-specific joint damping, armature or
+frictionloss. Existing checkpoints retain their original YAML snapshots and
+must be validated against the model revision before reuse. The root is free-floating and imported joint drives are disabled to
 avoid double-applying PD gains; the existing C++ HybridPD → effort pipeline
 continues to own all joint control.
 
@@ -560,7 +559,7 @@ fidelity is future work. Initial joint configuration and locomotion gains are
 | --- | --- | --- | --- |
 | `illustrative.yaml` | `static.yaml` | static | Physics MJCF + URDF IK |
 | `illustrative.yaml` | `kinematic.yaml` | kinematic | Same physical MJCF |
-| `soberano.yaml` | `soberano_static.yaml` | static | Canonical Xacro→URDF |
+| `soberano.yaml` | `soberano_static.yaml` | static | Canonical soberano_v0 URDF |
 | `soberano.yaml` | `soberano_kinematic.yaml` | kinematic | Same physical URDF |
 
 ### Selecting a YAML file explicitly
