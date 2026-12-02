@@ -60,7 +60,9 @@ class NativeControllerTest(unittest.TestCase):
         delta[0, 0] = .05
         delta_dq = np.zeros_like(q)
         delta_dq[0, 1] = .5
-        for tick in range(1, 201):
+        # The default residual fade is 0.1 s; allow 2 s for both q and dq
+        # to settle within the strict 1e-6 tolerance at 200 Hz.
+        for tick in range(1, 401):
             at = (tick / 200., *args[1:])
             result_a = native.step(*at)
             result_b = residual.step(*at, residual_q=delta, residual_dq=delta_dq)
