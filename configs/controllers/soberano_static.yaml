@@ -28,9 +28,8 @@ locomotion:
   duty: 0.75
   swing_height: 0.06
   stance_controller:
-    # 6.921 trunk + 4*(0.678 hip + 1.152 thigh + 0.154 calf + 0.06 foot)
-    # + 0.001 IMU = 15.098 kg, per canonical Soberano Xacro.
-    mass_kg: 15.098
+    # Total model mass from the canonical soberano_v0 URDF and robot_meta.yaml.
+    mass_kg: 15.300816
 safety:
   allow_residual: true
   max_state_age_s: 0.05
